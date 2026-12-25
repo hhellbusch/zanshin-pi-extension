@@ -98,7 +98,8 @@ test("process guard titles name the command, not a regex", async () => {
 	assert.equal(await handlers["process-guard"].tool_call(bash('git commit -m "drop pkill"'), ctx), undefined);
 });
 
-test("process guard: a plain kill of pi's own descendants runs with a notice, anything else still asks", async () => {
+// Ownership is read from /proc: without it (not Linux) every kill asks, so the allow half cannot run.
+test("process guard: a plain kill of pi's own descendants runs with a notice, anything else still asks", { skip: !existsSync("/proc/self/stat") }, async () => {
 	const guard = handlers["process-guard"].tool_call;
 	const child = spawn("sleep", ["60"], { stdio: "ignore" }); // this test process stands in for pi
 	try {
