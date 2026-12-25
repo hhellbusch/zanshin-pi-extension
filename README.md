@@ -1,10 +1,20 @@
 # Zanshin
 
-Portable working-discipline skills for Codex and Cursor. One `skills/` tree is the behavior. `kit/` is shared reference material, linked from skills, not copied. [Pi](https://github.com/earendil-works/pi) is an optional adapter: slash commands, session hooks, and guards. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+Portable working-discipline skills for Claude Code and Codex (Cursor and Copilot also work). One `skills/` tree is the behavior. `kit/` is shared reference material, linked from skills, not copied. [Pi](https://github.com/earendil-works/pi) is an optional adapter: slash commands, session hooks, and guards. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Install
+
+### Claude Code
+
+```bash
+/plugin install zanshin --marketplace hhellbusch/zanshin-pi-extension
+```
+
+On Claude Code older than 2.1.275, add the marketplace first: `/plugin marketplace add hhellbusch/zanshin-pi-extension`, then `/plugin install zanshin@zanshin-kit`. Or try a local checkout for one session: `claude --plugin-dir /path/to/zanshin-pi-extension`.
+
+The plugin ships the skills and a `SessionStart` hook that loads [`kit/L0.md`](kit/L0.md), about 160 words of default practice (verify before saying done, check the premise, push back on unsafe asks, careful deletes, real handoffs). Nothing else needs to go in `CLAUDE.md`. If you pasted zanshin text into `CLAUDE.md` before, remove it, or you will load it twice.
 
 ### Codex
 
@@ -25,7 +35,7 @@ codex plugin marketplace add /path/to/zanshin-pi-extension
 codex plugin add zanshin@zanshin-kit
 ```
 
-Ambient practices (bookkeeping, verification, branching) still need a short block in the consuming repo's `AGENTS.md`. See `kit/WORKING-STYLE.md`.
+The Codex plugin does not load the ambient defaults. Paste [`kit/L0.md`](kit/L0.md) into `~/.codex/AGENTS.md` (every repo) or the consuming repo's `AGENTS.md`.
 
 ### Cursor
 
@@ -57,6 +67,9 @@ Pin a commit when you can. The sections **Pi adapter — commands**, **Auto-beha
 skills/                          ← canonical behavior (Codex, Cursor, Claude, Copilot, Pi)
 kit/                             ← shared references (working style, lab journal, kihon, style)
 CHANGELOG.md                     ← version history (Keep a Changelog)
+.claude-plugin/plugin.json       ← Claude Code manifest (skills/ and hooks/ auto-discovered)
+.claude-plugin/marketplace.json  ← Claude Code marketplace catalog (this repo is the plugin root)
+hooks/hooks.json                 ← Claude Code SessionStart hook: loads kit/L0.md
 .codex-plugin/plugin.json        ← Codex manifest; skills path ./skills/
 .cursor-plugin/plugin.json       ← Cursor manifest; same skills path
 .agents/plugins/marketplace.json ← Codex marketplace catalog (this repo is the plugin root)
@@ -320,11 +333,11 @@ Older TÂCHES-imported packs (`research-*`, twelve `consider-*` stubs, `ask-me-q
 /skills add <path-to-zanshin-pi-extension>/skills/
 ```
 
-Put a short ambient working-style block in `~/.copilot/copilot-instructions.md` or the project's `AGENTS.md` (see `kit/WORKING-STYLE.md` for what ambient covers). The guards are Pi-only.
+Paste [`kit/L0.md`](kit/L0.md) into `~/.copilot/copilot-instructions.md` or the project's `AGENTS.md`. The guards are Pi-only.
 
 ### Cursor / Claude Code
 
-Cursor install is at the top of this file. Claude Code: `/skills add` this repo's `skills/`. Ambient posture goes in the project's `AGENTS.md`. Pi guards do not apply.
+Both installs are at the top of this file. Pi guards do not apply to either.
 
 ---
 

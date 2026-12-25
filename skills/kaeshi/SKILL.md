@@ -5,7 +5,6 @@ description: >
   user says /kaeshi, "invert this", "failure modes", "anti-goals", or when the
   goal is clear but plan rails are not — before /spar on a written proposal.
 argument-hint: "[goal | file path | topic]"
-allowed-tools: Read Grep Glob Shell SemanticSearch
 ---
 
 # Kaeshi — Reversal (Inversion)

@@ -6,7 +6,6 @@ description: >
   when an action is clear but downstream effects are not — before /spar on a
   written proposal.
 argument-hint: "[action | choice | file path | topic]"
-allowed-tools: Read Grep Glob Shell SemanticSearch
 ---
 
 # Yomi — Reading Ahead (Second-Order)
