@@ -1,10 +1,20 @@
 # Zanshin
 
-Portable working-discipline skills for Codex and Cursor. One `skills/` tree is the behavior. `kit/` is shared reference material, linked from skills, not copied. [Pi](https://github.com/earendil-works/pi) is an optional adapter: slash commands, session hooks, and guards. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+Portable working-discipline skills for Claude Code and Codex (Cursor and Copilot also work). One `skills/` tree is the behavior. `kit/` is shared reference material, linked from skills, not copied. [Pi](https://github.com/earendil-works/pi) is an optional adapter: slash commands, session hooks, and guards. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Install
+
+### Claude Code
+
+```bash
+/plugin install zanshin --marketplace hhellbusch/zanshin-pi-extension
+```
+
+On Claude Code older than 2.1.275, add the marketplace first: `/plugin marketplace add hhellbusch/zanshin-pi-extension`, then `/plugin install zanshin@zanshin-kit`. Or try a local checkout for one session: `claude --plugin-dir /path/to/zanshin-pi-extension`.
+
+The plugin ships the skills and a `SessionStart` hook that loads [`kit/L0.md`](kit/L0.md), about 160 words of default practice (verify before saying done, check the premise, push back on unsafe asks, careful deletes, real handoffs). Nothing else needs to go in `CLAUDE.md`. If you pasted zanshin text into `CLAUDE.md` before, remove it, or you will load it twice.
 
 ### Codex
 
@@ -25,7 +35,7 @@ codex plugin marketplace add /path/to/zanshin-pi-extension
 codex plugin add zanshin@zanshin-kit
 ```
 
-Ambient practices (bookkeeping, verification, branching) still need a short block in the consuming repo's `AGENTS.md`. See `kit/WORKING-STYLE.md`.
+The Codex plugin does not load the ambient defaults. Paste [`kit/L0.md`](kit/L0.md) into `~/.codex/AGENTS.md` (every repo) or the consuming repo's `AGENTS.md`.
 
 ### Cursor
 
@@ -57,6 +67,9 @@ Pin a commit when you can. The sections **Pi adapter — commands**, **Auto-beha
 skills/                          ← canonical behavior (Codex, Cursor, Claude, Copilot, Pi)
 kit/                             ← shared references (working style, lab journal, kihon, style)
 CHANGELOG.md                     ← version history (Keep a Changelog)
+.claude-plugin/plugin.json       ← Claude Code manifest (skills/ and hooks/ auto-discovered)
+.claude-plugin/marketplace.json  ← Claude Code marketplace catalog (this repo is the plugin root)
+hooks/hooks.json                 ← Claude Code SessionStart hook: loads kit/L0.md
 .codex-plugin/plugin.json        ← Codex manifest; skills path ./skills/
 .cursor-plugin/plugin.json       ← Cursor manifest; same skills path
 .agents/plugins/marketplace.json ← Codex marketplace catalog (this repo is the plugin root)
@@ -101,7 +114,7 @@ Registered by `extensions/zanshin.ts`. Fire without any command.
 
 ## Guard extensions
 
-Eight guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
+Nine guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
 
 ### At-a-glance
 
@@ -110,9 +123,10 @@ Eight guard extensions run automatically — no command needed. They intercept t
 | `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
 | `risky-ops-guard` | `bash` tool call | Confirm | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
-| `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `kill -9`, `kill -SIGKILL`, `fuser -k` |
-| `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` to main, master, develop, release |
-| `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, OpenAI keys, Slack tokens in staged content |
+| `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`) |
+| `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec`; main, master, develop, release labelled protected |
+| `pi-uninstall-guard` | `bash` tool call | **Hard block** | `pi remove` / `pi uninstall` anywhere in the command |
+| `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, `sk-` API keys (OpenAI, Anthropic, LiteLLM), Slack tokens in staged content |
 | `url-commit-guard` | `bash` tool call — `git commit` | Confirm | Broken external URLs (`https://`) in new markdown lines |
 | `relative-link-guard` | `bash` tool call — `git commit` | Confirm | Broken relative links in new markdown lines |
 
@@ -144,13 +158,13 @@ If there are uncommitted changes, the guard prompts:
 - **No, commit first** — cancels; model commits, then switches
 - **No, stash first** — runs `git stash push -m dirty-repo-guard` and proceeds
 
-In non-interactive mode, cancels by default.
+Escape cancels. In non-interactive mode, cancels by default.
 
 ---
 
 ### `risky-ops-guard`
 
-Fires on `bash` commands that contain destructive filesystem operations. Prompts for explicit confirmation before proceeding. Covered patterns:
+Fires on `bash` commands that run destructive filesystem operations. Prompts for explicit confirmation before proceeding. Commands are parsed, so `git rm -r --cached`, `grep "rm -rf"`, and heredoc text do not trigger it; `sudo`, `xargs`, `find -exec`, and `bash -c` are followed. Covered patterns:
 
 - `rm -rf` / `rm -r` / `rm --recursive`
 - `chmod -R` (recursive permission change)
@@ -166,13 +180,13 @@ Single-file `rm <file>` is intentionally not covered — low blast radius.
 
 ### `process-guard`
 
-Fires on `bash` commands that terminate processes. Prompts for confirmation before proceeding. Covered patterns: `pkill`, `killall`, `kill -9`, `kill -SIGKILL`, `kill -SIGTERM`, `fuser -k`, and `lsof ... | xargs kill` pipelines.
+Fires on `bash` commands that terminate processes. Prompts for confirmation before proceeding. Covered: `pkill`, `killall`, `fuser -k`, and `kill` with any signal, including `lsof ... | xargs kill` pipelines. Not prompted: `kill $!` and job specs such as `kill %1` (processes the agent's shell started), `kill -0` (liveness probe), and commit messages or grep patterns that only mention these commands.
 
 ---
 
 ### `git-force-push-guard`
 
-Fires on `bash` commands containing `git push --force` or `git push -f`. Force-pushes rewrite history that other sessions and harvest cycles depend on — they break the repo as the truth anchor.
+Fires on `bash` commands that force-push: `--force`, `-f` (also in clusters such as `-uf`), `--force-with-lease`, or a `+refspec`. Force-pushes rewrite history that other sessions and harvest cycles depend on — they break the repo as the truth anchor.
 
 If the push targets a protected branch (main, master, develop, release), the guard shows the command and prompts for confirmation. Force-pushes to unprotected branches are also flagged but with lower severity.
 
@@ -192,11 +206,13 @@ Patterns checked (all on new `+` diff lines only):
 | `access_token: <value>` | access token |
 | `-----BEGIN RSA/EC/OPENSSH PRIVATE KEY-----` | private key (PEM) |
 | `ghp_[36 chars]` | GitHub personal access token |
-| `sk-[32+ chars]` | OpenAI API key |
+| `sk-...`, `sk-proj-...`, `sk-ant-...` (20+ chars) | API key (OpenAI, Anthropic, LiteLLM) |
 | `xoxb-...-...` | Slack bot token |
 | `AKIA[20 chars]` | AWS access key ID |
 
-False positives (example values, placeholder strings) can be cleared with an obviously fake value (`your-password-here`) or an inline comment.
+False positives (example values, placeholder strings) can be cleared with an obviously fake value (`your-password-here`). Comments do not clear a hit.
+
+The guard runs before the command does, so in `git add -A && git commit` the files that command stages are not scanned. Stage first, then commit, when it matters.
 
 ---
 
@@ -320,11 +336,11 @@ Older TÂCHES-imported packs (`research-*`, twelve `consider-*` stubs, `ask-me-q
 /skills add <path-to-zanshin-pi-extension>/skills/
 ```
 
-Put a short ambient working-style block in `~/.copilot/copilot-instructions.md` or the project's `AGENTS.md` (see `kit/WORKING-STYLE.md` for what ambient covers). The guards are Pi-only.
+Paste [`kit/L0.md`](kit/L0.md) into `~/.copilot/copilot-instructions.md` or the project's `AGENTS.md`. The guards are Pi-only.
 
 ### Cursor / Claude Code
 
-Cursor install is at the top of this file. Claude Code: `/skills add` this repo's `skills/`. Ambient posture goes in the project's `AGENTS.md`. Pi guards do not apply.
+Both installs are at the top of this file. Pi guards do not apply to either.
 
 ---
 

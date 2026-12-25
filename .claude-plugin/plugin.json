@@ -1,0 +1,19 @@
+{
+  "name": "zanshin",
+  "version": "0.4.0",
+  "description": "Portable working discipline for coding agents: verify before done, check the premise, push back on unsafe asks, careful deletes, real handoffs. Skills: spar, shoshin, kaeshi, yomi, craft, kihon, checkpoint, whats-next, unslop, domain-language, lab-journal.",
+  "author": {
+    "name": "Henry Hellbusch",
+    "url": "https://github.com/hhellbusch"
+  },
+  "homepage": "https://github.com/hhellbusch/zanshin-pi-extension#readme",
+  "repository": "https://github.com/hhellbusch/zanshin-pi-extension",
+  "license": "MIT",
+  "keywords": [
+    "zanshin",
+    "working-style",
+    "verification",
+    "handoff",
+    "review"
+  ]
+}

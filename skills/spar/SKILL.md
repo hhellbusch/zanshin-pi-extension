@@ -1,8 +1,8 @@
 ---
 name: spar
-description: Adversarial review of any content — essays, designs, plans, or ideas
+description: >-
+  Use when the user says /spar, "spar this", "poke holes", "tear this apart", "be brutal", "steelman the other side", "what's wrong with this plan/design/essay", or wants adversarial review before committing to something.
 argument-hint: "[file path | topic | inline content from conversation]"
-allowed-tools: Read Write StrReplace Shell Glob Grep SemanticSearch WebSearch WebFetch
 ---
 
 # Spar — Adversarial Review

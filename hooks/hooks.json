@@ -1,0 +1,15 @@
+{
+  "description": "Inject the zanshin L0 defaults (kit/L0.md) at session start.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}/kit/L0.md\""
+          }
+        ]
+      }
+    ]
+  }
+}

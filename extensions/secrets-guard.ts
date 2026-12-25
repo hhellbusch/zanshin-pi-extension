@@ -11,16 +11,20 @@
  *   - Scope/convention warnings add noise on every commit
  *   - Review loop impossible to satisfy (diff always empty when checked)
  *
- * The secrets scan has clear, reliable value — it prevents credential
+ * The secrets scan has clear, reliable value -- it prevents credential
  * leaks that the L0 prompt's instructions can't catch.
  *
- * Detection heuristic: runs on every `git commit` bash call.
+ * Detection: any `git commit` the bash command would run, in the directory
+ * it would run in (`git -C`, a preceding `cd`; see lib/shell-command.ts).
+ *
+ * Known limitation: tool_call fires before the command runs, so in
+ * `git add -A && git commit` the files staged by that same command are not
+ * in the index yet and are not scanned. Fixing that needs a different design
+ * (e.g. a git pre-commit hook), not a better regex here.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-	isBashToolResult,
-	isToolCallEventType,
-} from "@earendil-works/pi-coding-agent";
+import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
+import { gitCommitDirs } from "../lib/shell-command.js";
 
 // -- Secrets detection ---------------------------------------------------------
 
@@ -63,10 +67,13 @@ const SECRETS_PATTERNS: SecretsPattern[] = [
 		pattern: /ghp_[a-zA-Z0-9]{36}/,
 		label: "GitHub personal access token (ghp_...)",
 	},
-	// OpenAI API key format
+	// sk- keys: OpenAI (sk-..., sk-proj-..., sk-svcacct-...), Anthropic
+	// (sk-ant-api03-...), and LiteLLM virtual keys (sk- plus 22 url-safe chars).
+	// The lookahead wants a digit or capital so kebab-case words like
+	// sk-some-long-identifier-name don't match.
 	{
-		pattern: /sk-[a-zA-Z0-9]{32,}/,
-		label: "OpenAI API key (sk-...)",
+		pattern: /\bsk-(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{20,}/,
+		label: "API key (sk-...)",
 	},
 	// Slack bot token
 	{
@@ -103,44 +110,23 @@ function scanForSecrets(diff: string): SecretsHit[] {
 	return hits;
 }
 
-function containsGitCommit(command: string): boolean {
-	const GIT_COMMIT_RE = /^git(?:\s+-C\s+\S+)?\s+commit\b/;
-	const NOT_A_COMMAND_RE = /^(?:echo|printf|cat\s|#|python\d*\s|node\s|bash\s+-c)/;
-
-	const stages = command
-		.split(/&&|\|\||;|\|/)
-		.map((s) => s.trim())
-		.filter(Boolean);
-	return stages.some(
-		(stage) =>
-			GIT_COMMIT_RE.test(stage) && !NOT_A_COMMAND_RE.test(stage),
-	);
-}
-
 // -- Main export ---------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
 	// -- Pre-commit: secrets scan ----------------------------------------------
 
-	// Stateless now — removed the blockedDiffHashes state (review loop).
-
 	pi.on("tool_call", async (event, ctx) => {
 		if (!isToolCallEventType("bash", event)) return;
 
-		const command = event.input.command ?? "";
-		if (!containsGitCommit(command)) return;
-
-		const { stdout: diff } = await pi.exec("bash", [
-			"-c",
-			"git diff --cached --unified=0 || true",
-		]);
-
-		if (!diff.trim()) return;
-
-		const hits = scanForSecrets(diff);
+		const dirs = gitCommitDirs(event.input.command ?? "", ctx.cwd);
+		const hits: SecretsHit[] = [];
+		for (const cwd of dirs) {
+			const { stdout: diff } = await pi.exec("git", ["diff", "--cached", "--unified=0"], { cwd });
+			hits.push(...scanForSecrets(diff));
+		}
 		if (hits.length > 0) {
 			const hitLines = hits
-				.map((h) => `  ❌  [${h.label}]  ${h.line}`)
+				.map((h) => `  \u274c  [${h.label}]  ${h.line}`)
 				.join("\n");
 
 			return {
@@ -150,8 +136,8 @@ export default function (pi: ExtensionAPI) {
 					`${hitLines}\n\n` +
 					`Remove the credential from the staged file before committing. ` +
 					`If this is a false positive (e.g. a docs example or placeholder), ` +
-					`use a clearly fake value (e.g. "your-password-here") or add an inline ` +
-					`comment explaining it is not a real credential.`,
+					`use a clearly fake value (e.g. "your-password-here"). The scanner does ` +
+					`not read comments, so an explanatory comment will not clear the block.`,
 			};
 		}
 	});

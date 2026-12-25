@@ -1,8 +1,7 @@
 ---
 name: checkpoint
-description: Save current session state mid-session — faster than /whats-next, designed
-  for crash recovery
-allowed-tools: Read Write Shell
+description: >-
+  Use when the user says /checkpoint, "checkpoint", "save where we are", "save state", "I have to stop", "before I lose this", or asks to save state before a risky step. Quick state save for crash recovery; for a full fresh-session handoff see whats-next.
 ---
 
 # Checkpoint — Mid-Session State Save

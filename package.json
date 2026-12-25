@@ -1,6 +1,6 @@
 {
   "name": "zanshin-pi-extension",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Zanshin L0 for Pi (always-on system prompt) plus bundled kit markdown under kit/ (WORKING-STYLE, STYLE, template).",
   "keywords": [
     "pi-package",
@@ -35,16 +35,20 @@
     "access": "public"
   },
   "scripts": {
-    "check": "tsc --noEmit",
+    "check": "node scripts/link-pi.mjs --verify && tsc --noEmit",
+    "link-pi": "node scripts/link-pi.mjs",
     "surface": "node scripts/check-kit-surface.mjs",
     "planning": "node --experimental-strip-types --test scripts/resume-contract.test.ts",
+    "guards": "node --experimental-strip-types --test scripts/shell-command.test.ts",
+    "guards:pi": "node --test scripts/guards-pi.test.mjs",
     "validate": "node scripts/validate-extensions.mjs",
-    "test:core": "npm run surface && npm run planning",
+    "test:core": "npm run surface && npm run planning && npm run guards",
     "test:offline": "npm run test:core",
-    "test:pi": "npm run check && npm run validate",
+    "test:pi": "npm run check && npm run validate && npm run guards:pi",
     "test": "npm run test:core && npm run test:pi"
   },
   "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {

@@ -71,11 +71,15 @@ function parseFrontmatterName(md, skill) {
   return name[1].trim();
 }
 
+/** Literal pi.registerCommand("x") calls plus `name: "x"` rows of the SKILL_COMMANDS table. */
 function registeredCommands(src) {
   const names = [];
   const re = /pi\.registerCommand\(\s*"([a-z0-9-]+)"/g;
   let m;
   while ((m = re.exec(src))) names.push(m[1]);
+  const table = src.match(/const SKILL_COMMANDS\b[\s\S]*?\n\];/);
+  const rowRe = /\bname:\s*"([a-z0-9-]+)"/g;
+  while (table && (m = rowRe.exec(table[0]))) names.push(m[1]);
   return names;
 }
 
@@ -196,6 +200,21 @@ for (const f of PLUGIN_MANIFESTS) {
   }
   const skillsPath = join(root, skillsField.replace(/^\.\//, ""));
   if (!existsSync(skillsPath)) fail(`${f}: skills path does not exist (${skillsField})`);
+}
+
+// Claude Code auto-discovers skills/ and hooks/, so its manifest has no skills field.
+// Every manifest must still carry the same version, or hosts cache stale copies.
+const versioned = [...PLUGIN_MANIFESTS, ".claude-plugin/plugin.json", "package.json"];
+const versions = new Map();
+for (const f of versioned) {
+  try {
+    versions.set(f, JSON.parse(read(f) || "{}").version);
+  } catch {
+    fail(`${f}: invalid JSON`);
+  }
+}
+if (new Set(versions.values()).size > 1) {
+  fail(`manifest versions differ: ${[...versions].map(([f, v]) => `${f}=${v}`).join(", ")}`);
 }
 
 const kitIndex = read("kit/README.md");

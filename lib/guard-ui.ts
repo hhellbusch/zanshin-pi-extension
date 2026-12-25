@@ -3,23 +3,22 @@
  *
  * Shared interaction utility for guard extensions.
  *
- * Provides askGuard() — a consistent dialog pattern that replaces bare
+ * Provides askGuard() -- a consistent dialog pattern that replaces bare
  * ctx.ui.confirm() calls across risky-ops-guard, process-guard,
- * git-force-push-guard, url-commit-guard, relative-link-guard, and
- * secrets-guard.
+ * git-force-push-guard, url-commit-guard and relative-link-guard.
  *
  * Two key additions over a plain confirm:
  *
- *   "Proceed — add context"  (yes, and)
+ *   "Proceed -- add context"  (yes, and)
  *     User can annotate what they want the model to do additionally.
  *     The feedback is injected as a user message so the model sees it
  *     immediately after the tool result. Useful for: "yes delete it,
  *     and update the README to remove references."
  *
- *   "Cancel — explain why"  (no, with feedback)
+ *   "Cancel -- explain why"  (no, with feedback)
  *     User can explain why they're cancelling. The feedback appears in
  *     the block reason so the model understands intent and can adjust.
- *     Useful for: "wrong target — that's src/, not build/."
+ *     Useful for: "wrong target -- that's src/, not build/."
  *
  * This turns guard interruptions into a two-way communication channel
  * rather than a dead-end yes/no gate.
@@ -43,27 +42,32 @@ export interface AskGuardOptions {
 	body: string;
 	/**
 	 * What to do when there is no UI (non-interactive / headless mode).
-	 * Default: "block" — safest default for destructive operations.
+	 * Default: "block" -- safest default for destructive operations.
 	 * Use "allow" for guards where blocking without UI would be too disruptive.
 	 */
 	nonInteractiveDefault?: "block" | "allow";
 	/**
-	 * Whether to offer "Proceed — add context" (yes, and).
+	 * Whether to offer "Proceed -- add context" (yes, and).
 	 * Default: true. Set false for guards where yes+context doesn't
-	 * make semantic sense (e.g. commit-guard review enforcement, where
-	 * the question is about process compliance, not side effects).
+	 * make semantic sense (e.g. link checks before a commit, where the
+	 * question is whether to commit at all, not about side effects).
 	 */
 	enableYesAnd?: boolean;
 }
 
+const PROCEED = "Proceed";
+const PROCEED_WITH_CONTEXT = "Proceed \u2014 add context";
+const CANCEL = "Cancel";
+const CANCEL_WITH_REASON = "Cancel \u2014 explain why";
+
 /**
  * Show a guard dialog and return the user's decision.
  *
- * If the user chooses "Proceed — add context", their feedback is injected
- * as a user message via pi.sendUserMessage() before this function returns,
- * so the model will see it in the next turn.
+ * If the user chooses "Proceed -- add context", their feedback is queued
+ * as a steering user message, so the model sees it after the current tool
+ * calls finish and before its next request.
  *
- * If the user chooses "Cancel — explain why", their feedback is returned
+ * If the user chooses "Cancel -- explain why", their feedback is returned
  * in GuardDecision.feedback for the caller to include in the block reason.
  */
 export async function askGuard(
@@ -78,49 +82,46 @@ export async function askGuard(
 		enableYesAnd = true,
 	} = opts;
 
-	// No UI — apply the configured default immediately
+	// No UI -- apply the configured default immediately
 	if (!ctx.hasUI) {
 		return { proceed: nonInteractiveDefault === "allow" };
 	}
 
 	const options = enableYesAnd
-		? [
-				"Proceed",
-				"Proceed — add context",
-				"Cancel",
-				"Cancel — explain why",
-			]
-		: ["Proceed", "Cancel", "Cancel — explain why"];
+		? [PROCEED, PROCEED_WITH_CONTEXT, CANCEL, CANCEL_WITH_REASON]
+		: [PROCEED, CANCEL, CANCEL_WITH_REASON];
 
 	const choice = await ctx.ui.select(`${title}\n\n${body}`, options);
 
-	// Escape or null → treat as cancel
-	if (!choice || choice === "Cancel") {
+	// Escape or null -> treat as cancel
+	if (!choice || choice === CANCEL) {
 		return { proceed: false };
 	}
 
-	if (choice === "Proceed") {
+	if (choice === PROCEED) {
 		return { proceed: true };
 	}
 
-	if (choice === "Proceed — add context") {
+	if (choice === PROCEED_WITH_CONTEXT) {
 		const feedback = await ctx.ui.input(
 			"Add context for the model:",
 			"e.g. also update the README after deleting this",
 		);
 		if (feedback?.trim()) {
-			// Inject as a user message — the model sees it after the tool result
+			// Guards run inside tool_call, i.e. while the agent is streaming;
+			// pi rejects sendUserMessage there unless it says how to queue it.
 			pi.sendUserMessage(
 				`[User context on last action]: ${feedback.trim()}`,
+				{ deliverAs: "steer" },
 			);
 		}
 		return { proceed: true, feedback: feedback?.trim() || undefined };
 	}
 
-	// "Cancel — explain why"
+	// "Cancel -- explain why"
 	const feedback = await ctx.ui.input(
 		"Why are you cancelling?",
-		"e.g. wrong target — should be build/ not src/",
+		"e.g. wrong target -- should be build/ not src/",
 	);
 	return { proceed: false, feedback: feedback?.trim() || undefined };
 }

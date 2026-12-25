@@ -72,7 +72,10 @@ Em dashes in UI strings should use ` -- ` (spaced double-hyphen) or the escape `
 
 - Strict mode is on (`tsconfig.json`). No `any` without a comment explaining why.
 - All exported functions take `pi: ExtensionAPI` as first argument (standard Pi extension signature).
-- Guard extensions (`*-guard.ts`) return `{ block: true, reason: string }` to cancel, or return nothing to allow. Never throw -- errors in guards are swallowed silently by the loader.
+- Guard extensions (`*-guard.ts`) return `{ block: true, reason: string }` to cancel, or return nothing to allow. Don't rely on throwing: Pi blocks a tool call whose `tool_call` handler throws (fail-safe), but the model only sees a generic error instead of your reason.
+- Match bash commands with `lib/shell-command.ts` (parsed argv), not regexes over the raw command text. Raw-text matching fires on commit messages and heredocs and misses `sudo`/`bash -c` forms.
+- Call `pi.exec(cmd, [args])` with an argument array and `{ cwd: ctx.cwd }` (or the directory the command targets). Never build a `bash -c` string from staged content, file names, or URLs.
+- `pi.sendUserMessage()` from a `tool_call` handler needs `{ deliverAs: "steer" }`; Pi rejects it while the agent is streaming otherwise.
 - Use `pi.exec()` for shell commands inside guards, not direct imports of `child_process`. This keeps the execution model consistent with the Pi sandbox.
 - No top-level `await`. Extension files are loaded synchronously by the jiti loader.
 

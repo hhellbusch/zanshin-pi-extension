@@ -1,8 +1,7 @@
 ---
 name: whats-next
-description: Analyze the current conversation and create a handoff document for continuing
-  this work in a fresh context
-allowed-tools: Read Write Shell WebSearch WebFetch
+description: >-
+  Use when the user says /whats-next, "write a handoff", "handoff note", "so a fresh session can pick this up", or is ending a session and wants the next one to continue cold.
 ---
 
 # Whats-Next — Session Handoff

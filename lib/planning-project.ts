@@ -175,16 +175,6 @@ export function formatResumeGitState(branch: string, hash: string, iso: string):
 	return `${branch} @ ${hash} · recorded ${iso}`;
 }
 
-export function resumeDrift(
-	recorded: { branch: string; hash: string },
-	now: { branch: string; hash: string },
-): string[] {
-	const drift: string[] = [];
-	if (recorded.branch !== now.branch) drift.push("branch");
-	if (recorded.hash !== now.hash) drift.push("hash");
-	return drift;
-}
-
 export function checkpointUserMessage(opts: {
 	cpFile: string;
 	projectName: string;
