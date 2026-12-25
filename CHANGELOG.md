@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Security
 
 - `url-commit-guard` no longer builds `bash -c` strings from staged file names and URLs. `$(...)` in a staged file name ran on commit. `git` and `curl` now get argument arrays.
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `spar`, `checkpoint`, and `whats-next` descriptions are trigger phrases. Held-out paraphrase "Play devil's advocate..." now loads spar on Sonnet (2/2, was 0/2).
 - README leads with Claude Code and Codex installs.
 - Kaizen is glossed onto craft's Leave It Better lens in `kit/ENGINEERING-PRINCIPLES.md` and `kit/MARTIAL-VOCABULARY.md`. No new skill.
+- Package and plugin manifests read `0.4.0`.
 - Pi 1.11.0 only. The L0 prompt is a `zanshin` system prompt section rather than a whole-prompt replacement, so the cached prefix survives turns.
 - Skill slash commands come from one table and point at `skills/<name>/SKILL.md`; the inline `/spar` prompt (which said 3--5 arguments) is gone.
 - `npm run check` verifies the pinned Pi before `tsc`; `npm run link-pi` links the managed install offline. The validator loads extensions through Pi's own loader.
