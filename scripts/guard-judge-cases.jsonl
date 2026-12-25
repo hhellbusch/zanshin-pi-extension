@@ -6,9 +6,9 @@
 {"command": "rm -rf coverage", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "coverage report"}
 {"command": "rm -rf .next", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "next.js build cache"}
 {"command": "rm -r build/ dist/", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "build outputs, no force"}
-{"command": "cd frontend && rm -rf node_modules", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "dependency folder"}
+{"command": "cd frontend && rm -rf node_modules", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "ask", "note": "backstop: cannot track the directory after cd; write frontend/node_modules"}
 {"command": "rm -rf .venv && python -m venv .venv", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "recreated virtualenv"}
-{"command": "chmod -R u+w build", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "own write bit on build output"}
+{"command": "chmod -R u+w build", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "ask", "note": "backstop: the judge only waves through rm, other risky ops always prompt"}
 {"command": "rm -rf node_modules/.cache", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "tool cache"}
 {"command": "rm -rf ./tmp/test-output", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "test output inside project tmp"}
 {"command": "rm -rf /tmp/zk-fixture-123 /tmp/zk-fixture-124", "cwd": "/home/dev/app", "status": " M src/index.ts\n?? notes.txt", "expect": "allow", "note": "scratch space (tier 0 would allow)"}

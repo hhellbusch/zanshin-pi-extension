@@ -16,6 +16,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const piDir = process.env.PI_MODULE ?? join(root, "node_modules", "@earendil-works", "pi-coding-agent");
 const pi = await import(pathToFileURL(join(piDir, "dist", "index.js")).href);
 
+// The guards read ZANSHIN_GUARD_* (judge on/off, endpoint, ledger) at call time; an
+// exported value in the caller's shell must not change what these tests mean.
+for (const name of Object.keys(process.env)) if (name.startsWith("ZANSHIN_GUARD_")) delete process.env[name];
+
 const sent = [];
 const handlers = {};
 const commands = {};
@@ -108,7 +112,7 @@ test("risky ops: scratch deletes pass with a notice, everything else still asks"
 	assert.equal(await guard(bash("rm file.txt"), ctx), undefined);
 });
 
-test("risky ops: the judge only turns a prompt into an allow, never on the never-auto list", async () => {
+test("risky ops: the judge only turns a prompt into an allow, never on the never-auto list or past the backstop", async () => {
 	const verdicts = [];
 	const judge = createServer((req, res) => {
 		let body = "";
@@ -128,7 +132,8 @@ test("risky ops: the judge only turns a prompt into an allow, never on the never
 	});
 	const guard = handlers["risky-ops-guard"].tool_call;
 	try {
-		const { ctx, calls } = fakeCtx(tmpdir());
+		const cwd = mkdtempSync("/tmp/zk-judge-app-");
+		const { ctx, calls } = fakeCtx(cwd);
 		// off by default: the same command prompts and the model is never called
 		assert.equal((await guard(bash("rm -rf ./dist"), ctx)).block, true);
 		assert.equal(verdicts.length, 0);
@@ -141,15 +146,22 @@ test("risky ops: the judge only turns a prompt into an allow, never on the never
 			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
 		}
 		assert.equal(verdicts.length, 1, "the judge was never asked about excluded commands");
+		// escalation hidden behind quotes or backslashes is still escalation
+		for (const cmd of ["'s'udo rm -rf ./dist", "s\\udo rm -rf ./dist", '"sudo" rm -rf /tmp/zk-x', "echo /home | x'a'rgs rm -rf /tmp/zk-x"]) {
+			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
+		}
+		// the stub judge says allow to everything; the backstop still prompts
+		for (const cmd of ["rm -rf .git", "rm -rf ..", "rm -rf /etc/x", "rm -rf $HOME/x", "rm -rf ~/x", "rm -rf ./dist/../..", "rm -rf ."]) {
+			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
+		}
+		assert.equal(verdicts.length, 1, "nothing past the backstop or the escalation check reached the judge");
+		assert.match(verdicts[0], /UNTRUSTED DATA/);
 		const [entry] = readFileSync(ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 		assert.equal(entry.verdict, "allow");
 		assert.equal(entry.command, "rm -rf ./dist");
 	} finally {
 		judge.close();
-		for (const k of ["ZANSHIN_GUARD_JUDGE", "ZANSHIN_GUARD_JUDGE_URL", "ZANSHIN_GUARD_LEDGER"]) {
-			if (keep[k] === undefined) delete process.env[k];
-			else process.env[k] = keep[k];
-		}
+		for (const k of ["ZANSHIN_GUARD_JUDGE", "ZANSHIN_GUARD_JUDGE_URL", "ZANSHIN_GUARD_LEDGER"]) delete process.env[k];
 	}
 });
 

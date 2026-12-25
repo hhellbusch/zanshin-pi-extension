@@ -105,6 +105,10 @@ export function reportHerdrBlocked(
 				"--state", active ? "blocked" : "working", "--seq", String(++herdrSeq),
 				...(active ? ["--message", label] : []), pane,
 			];
+			// Reports are serialized and `--seq` only grows, but with two dialogs
+			// close together (several guards on one tool call) the order herdr sees
+			// can differ from dialog reality (working for the first after blocked
+			// for the second). Visibility is best effort; the next report corrects it.
 			herdrChain = herdrChain.then(() => herdr(args));
 		}
 	} catch {
