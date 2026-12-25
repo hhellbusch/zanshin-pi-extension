@@ -8,9 +8,9 @@
  * timeout, HTTP error, reply that is not the expected JSON) is "ask" with
  * `error: true`. The model call is bounded by a 4 s timeout, and the
  * `git status` read before it by 1.5 s, so a prompt can be delayed up to 5.5 s.
- * Callers keep never-auto operations and privilege escalation away from it
- * (judgeExcluded) and only trust an "allow" for plain `rm` inside the working
- * directory (judgeAllowBackstop), both in shell-command.ts. Every judged
+ * Callers only ask it, and only trust an "allow", for a single plain `rm` of
+ * literal paths inside the working directory (judgeAllowBackstop, in
+ * shell-command.ts, which reads the raw command line). Every judged
  * decision is appended to the ledger so the judge can be audited and tuned.
  *
  * No relative imports, so tests and scripts can load it with plain

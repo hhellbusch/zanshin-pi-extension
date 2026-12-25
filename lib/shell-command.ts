@@ -320,14 +320,13 @@ function looseCommands(text: string): Argv[] {
 }
 
 /** One simple command from splitCommands: its unwrapped form to `out`, the fallback reading to `unsure` if needed. */
-function addSegment(argv: Argv, out: Argv[], depth: number, unsure?: Argv[], pre?: Argv[]): void {
-	pre?.push(argv);
+function addSegment(argv: Argv, out: Argv[], depth: number, unsure?: Argv[]): void {
 	const { cmd, sure } = unwrapped(argv);
-	addCommand(cmd, out, depth, unsure, pre);
+	addCommand(cmd, out, depth, unsure);
 	if (!sure) unsure?.push(...looseCommands(argv.join(" ")));
 }
 
-function addCommand(cmd: Argv, out: Argv[], depth: number, unsure?: Argv[], pre?: Argv[]): void {
+function addCommand(cmd: Argv, out: Argv[], depth: number, unsure?: Argv[]): void {
 	if (cmd.length === 0) return;
 	out.push(cmd);
 	if (depth >= 4) return;
@@ -339,29 +338,28 @@ function addCommand(cmd: Argv, out: Argv[], depth: number, unsure?: Argv[], pre?
 		const rest = cmd.slice(flag + 1);
 		const option = (a: string) => /^[-+]/.test(a);
 		const scripts = option(rest[0] ?? "") ? rest.filter((a) => !option(a)) : rest.slice(0, 1);
-		for (const script of scripts) out.push(...commandsIn(script, depth + 1, unsure, pre));
+		for (const script of scripts) out.push(...commandsIn(script, depth + 1, unsure));
 	} else if (name === "eval") {
 		const args = cmd.slice(1);
 		if (args[0] === "--") args.shift();
-		out.push(...commandsIn(args.join(" "), depth + 1, unsure, pre));
+		out.push(...commandsIn(args.join(" "), depth + 1, unsure));
 	} else if (name === "find") {
 		cmd.forEach((a, k) => {
 			if (!/^-(?:exec|execdir|ok|okdir)$/.test(a)) return;
 			let end = k + 1;
 			while (end < cmd.length && cmd[end] !== ";" && cmd[end] !== "+") end++;
-			addSegment(cmd.slice(k + 1, end), out, depth + 1, unsure, pre);
+			addSegment(cmd.slice(k + 1, end), out, depth + 1, unsure);
 		});
 	}
 }
 
 /**
  * Every simple command `line` would run, wrappers removed, nested scripts
- * included. Commands the parser is unsure of go to `unsure` when given; the
- * words of every segment as split, before wrappers are removed, go to `pre`.
+ * included. Commands the parser is unsure of go to `unsure` when given.
  */
-export function commandsIn(line: string, depth = 0, unsure?: Argv[], pre?: Argv[]): Argv[] {
+export function commandsIn(line: string, depth = 0, unsure?: Argv[]): Argv[] {
 	const out: Argv[] = [];
-	for (const argv of splitCommands(line)) addSegment(argv, out, depth, unsure, pre);
+	for (const argv of splitCommands(line)) addSegment(argv, out, depth, unsure);
 	return out;
 }
 
@@ -538,61 +536,6 @@ export function detectRiskyOp(line: string): string | null {
 // -- risky-ops-guard tiers -------------------------------------------------------
 
 /**
- * Operations never auto-allowed by any tier or the judge: mkfs, dd to a
- * device, shred, chmod 777/666 (world-writable, also with -R), truncate -s 0.
- */
-export function neverAutoOp(cmd: Argv): boolean {
-	const name = base(cmd[0]);
-	const args = cmd.slice(1);
-	return (
-		name === "shred" ||
-		name === "mkfs" ||
-		name.startsWith("mkfs.") ||
-		(name === "dd" && ddToDevice(args)) ||
-		(name === "chmod" && worldWritable(args)) ||
-		(name === "truncate" && truncatesToZero(args))
-	);
-}
-
-/**
- * Words that put a line outside tiers 0 and 2: privilege escalation, and
- * xargs/parallel (targets arrive on stdin, so the argv is not the whole story).
- * False positives (`su`, `parallel` as ordinary words) fail safe: an extra prompt.
- */
-const ESCALATION = /\b(?:sudo|doas|pkexec|su|xargs|parallel)\b/;
-const ESCALATION_WORDS = new Set(["sudo", "doas", "pkexec", "su", "xargs", "parallel"]);
-
-/**
- * Does `line` escalate? Decided two ways, because the parser unwraps
- * sudo/doas/xargs after removing quotes and backslashes (`'s'udo`, `s\udo`,
- * `"sudo"`, `x'a'rgs` all run the real command):
- *   1. the parsed words of every segment (`pre`, see commandsIn), before
- *      wrappers are removed, so whatever the parser unwraps is seen here; and
- *   2. the raw text, and a copy of it with quotes, `$'`/`$"` and backslashes removed,
- *      for words the parser does not segment (its looseCommands fallback).
- */
-function escalates(line: string, pre: Argv[]): boolean {
-	if (pre.some((argv) => argv.some((w) => ESCALATION_WORDS.has(base(w))))) return true;
-	return ESCALATION.test(line) || ESCALATION.test(line.replace(/\\\n/g, "").replace(/\$?['"]|\\/g, ""));
-}
-
-/** Commands that can re-point a path between the check and the delete (symlink, rename, mount). */
-const PATH_MUTATORS = new Set(["ln", "mv", "mount", "bindfs"]);
-
-/** True when the line contains a never-auto operation (read at every position the detectors read). */
-export function hasNeverAutoOp(line: string): boolean {
-	return candidates(line).some(neverAutoOp);
-}
-
-/** True when the line is outside the judge's reach: never-auto operations and privilege escalation. */
-export function judgeExcluded(line: string): boolean {
-	if (hasNeverAutoOp(line)) return true;
-	const pre: Argv[] = [];
-	commandsIn(line, 0, undefined, pre);
-	return escalates(line, pre);
-}
-
-/**
  * Scratch roots for tier 0, the single list. `TMPDIR` is added when set to an
  * absolute path that is not `/`, not the home directory, does not contain it
  * and is not inside it (a `TMPDIR` under $HOME would make project files scratch).
@@ -638,110 +581,72 @@ function realish(abs: string): string | null {
 	}
 }
 
-/** Characters that make a word more than a literal path once a shell is done with it. */
-const NOT_LITERAL = /[$`*?[\]{}~!#(){}<>|&;\n\\]/;
-const BENIGN_RM_FLAG = /^-[rRfvd]+$/;
-const BENIGN_RM_LONG = new Set(["--recursive", "--force", "--verbose", "--dir", "--one-file-system", "--preserve-root"]);
-
-/** The operands of an `rm` that tier 0 can reason about, or null for options or an `--` it does not know. */
-function rmTargets(args: Argv): string[] | null {
-	const targets: string[] = [];
-	let operands = false;
-	for (const a of args) {
-		if (operands || !a.startsWith("-")) targets.push(a);
-		else if (a === "--") operands = true;
-		else if (!BENIGN_RM_FLAG.test(a) && !BENIGN_RM_LONG.has(a)) return null;
-	}
-	return targets;
-}
-
-/** Number of word positions in `pre` at which the detector's label would fire: the surface read without unwrapping. */
-function looseHits(pre: Argv[]): number {
-	let n = 0;
-	for (const argv of pre) for (let k = 0; k < argv.length; k++) if (riskyOpLabel(argv.slice(k)) !== null) n++;
-	return n;
-}
+const RM_FLAG = /^(?:-[rRfvd]+|--(?:recursive|force|verbose|dir|one-file-system|preserve-root))$/;
+const ABS_PATH = /^\/[A-Za-z0-9._@+/-]*$/;
+/** Absolute, or relative and not starting with `-`. */
+const ANY_PATH = /^(?:\/|[A-Za-z0-9._@+])[A-Za-z0-9._@+/-]*$/;
 
 /**
- * The flagged operations of `line` when every one of them is an `rm -r`/`rm -rf`
- * and the line is simple enough to reason about, else null. Reads the same
- * surface the detector flags (candidates(): commands plus fallback readings),
- * and gives up on
- *   - escalation (sudo/doas/su/xargs/parallel, quotes and backslashes ignored),
- *   - unsure parses, and ln/mv/mount (re-point a path between check and delete),
- *   - a line where the detector's label fires at more word positions than
- *     commands the parser resolved (`some_wrapper -- rm -rf /x`: not a wrapper
- *     it knows, so the rm hides inside an unknown command's arguments).
+ * The paths of `line` when its raw text, trimmed, is one plain `rm`: known
+ * flags, an optional `--`, then only literal paths of safe characters
+ * (`[A-Za-z0-9._@+/-]`, no `..` component). Words are split on spaces and tabs
+ * only, so a newline, `;`, `&`, `|`, quote, `$`, backtick, backslash, glob or
+ * `~` leaves a word that matches nothing. Else null. This reads the text, not
+ * the parser's idea of the command: every allow below stands on it, so a
+ * quoting or wrapper edge case the parser gets wrong cannot become an allow.
  */
-function plainRmDeletes(line: string): { flagged: Argv[]; cmds: Argv[] } | null {
-	const unsure: Argv[] = [];
-	const pre: Argv[] = [];
-	const cmds = commandsIn(line, 0, unsure, pre);
-	if (unsure.length > 0 || escalates(line, pre) || cmds.some((c) => PATH_MUTATORS.has(base(c[0])))) return null;
-	const flagged = [...cmds, ...unsure].filter((c) => riskyOpLabel(c) !== null);
-	if (flagged.length === 0 || flagged.some((c) => base(c[0]) !== "rm") || looseHits(pre) > flagged.length) return null;
-	return { flagged, cmds };
+function plainRmPaths(line: string, pathRe: RegExp): string[] | null {
+	const words = line.replace(/^[ \t\n]+|[ \t\n]+$/g, "").split(/[ \t]+/);
+	if (words[0] !== "rm") return null;
+	let i = 1;
+	while (i < words.length && RM_FLAG.test(words[i])) i++;
+	if (words[i] === "--") i++;
+	const paths = words.slice(i);
+	if (paths.length === 0 || !paths.every((p) => pathRe.test(p) && !p.split("/").includes(".."))) return null;
+	return paths;
 }
 
 /**
- * Tier 0 of risky-ops-guard: may this line's recursive deletes run without a
- * prompt? Yes only when every risky operation in it is `rm -r`/`rm -rf` and
- * every target
- *   - is a literal absolute path (no $VAR, substitution, glob, ~, brace, `..`),
- *   - after realpath (a missing target is judged by its nearest existing
- *     parent) lies strictly inside a scratch root, never the root itself,
- *     and not in a system entry at its top (.X11-unix, systemd-private-*,
- *     tmux-*, ssh-*).
- * Not for lines with sudo/doas/su/xargs/parallel, with ln/mv/mount, or that
- * the parser was unsure about (see plainRmDeletes). Nothing else is touched:
- * every other risky operation, including never-auto ones, keeps prompting.
+ * Tier 0 of risky-ops-guard: may this line run without a prompt? Yes only for
+ * a single plain `rm` of literal absolute paths (see plainRmPaths) that, after
+ * realpath (a missing target is judged by its nearest existing parent), lie
+ * strictly inside a scratch root, never the root itself and not in a system
+ * entry at its top (.X11-unix, systemd-private-*, tmux-*, ssh-*). Anything else,
+ * sudo, `cd`, quotes, `&&` and every other operation included, gets no allow
+ * here and prompts as it did before.
  */
 export function scratchDeleteAllowed(line: string, env: NodeJS.ProcessEnv = process.env): boolean {
-	const plain = plainRmDeletes(line);
-	if (!plain) return false;
+	const paths = plainRmPaths(line, ABS_PATH);
+	if (!paths) return false;
 	const roots = scratchRoots(env);
-	if (roots.length === 0) return false;
-	return plain.flagged.every((c) => {
-		const targets = rmTargets(c.slice(1));
-		if (!targets || targets.length === 0) return false;
-		return targets.every((t) => {
-			if (!t.startsWith("/") || NOT_LITERAL.test(t) || t.split("/").includes("..")) return false;
-			const real = realish(t);
-			return (
-				real !== null &&
-				roots.some((root) => real.startsWith(root + sep) && !SYSTEM_SCRATCH_ENTRY.test(real.slice(root.length + 1)))
-			);
-		});
+	return paths.every((t) => {
+		const real = realish(t);
+		return (
+			real !== null &&
+			roots.some((root) => real.startsWith(root + sep) && !SYSTEM_SCRATCH_ENTRY.test(real.slice(root.length + 1)))
+		);
 	});
 }
 
 /**
  * Deterministic backstop under a judge "allow" (and the gate before asking
- * it): true only when every flagged operation is an `rm -r`/`rm -rf` whose
- * targets are literal paths (no $VAR, substitution, glob, ~, brace, `..`)
- * that, after realpath, lie strictly inside `cwd`, never `cwd` itself and
- * never `.git` or anything under a `.git`. Refused outright: a `cwd` of `/`,
- * the home directory or an ancestor of it (a project root is not there), a
- * line that changes directory (the targets would be read against the wrong
- * place), and everything plainRmDeletes refuses. Other risky operations
- * (chmod -R and the rest) never pass: the judge may only wave through `rm`.
+ * it): true only for a single plain `rm` (plainRmPaths; paths may also be
+ * relative, not starting with `-`) whose every target, resolved against `cwd`
+ * with symlinks followed, lies strictly inside `cwd`, never `cwd` itself, and
+ * has no `.git` path component. Refused outright: a `cwd` that is not
+ * absolute, is `/`, the home directory or an ancestor of it, or has a `.git`
+ * component. `env -C`, `cd`, `sudo`, quoting and multi-command lines never
+ * match the plain form, so they never reach the judge.
  */
 export function judgeAllowBackstop(line: string, cwd: string): boolean {
-	const plain = plainRmDeletes(line);
-	if (!plain || plain.cmds.some((c) => ["cd", "pushd", "popd"].includes(base(c[0])))) return false;
-	if (!cwd.startsWith("/")) return false;
+	const paths = plainRmPaths(line, ANY_PATH);
+	if (!paths || !cwd.startsWith("/")) return false;
 	const home = realpathOrNull(homedir()) ?? homedir();
 	const here = realish(cwd);
-	if (here === null || here === "/" || here === home || home.startsWith(here + sep)) return false;
-	return plain.flagged.every((c) => {
-		const targets = rmTargets(c.slice(1));
-		if (!targets || targets.length === 0) return false;
-		return targets.every((t) => {
-			if (NOT_LITERAL.test(t) || t.split("/").includes("..")) return false;
-			const real = realish(resolve(here, t));
-			if (real === null || !real.startsWith(here + sep)) return false;
-			return !real.slice(here.length + 1).split(sep).includes(".git");
-		});
+	if (here === null || here === "/" || here === home || home.startsWith(here + sep) || here.split(sep).includes(".git")) return false;
+	return paths.every((t) => {
+		const real = realish(resolve(here, t));
+		return real !== null && real.startsWith(here + sep) && !real.split(sep).includes(".git");
 	});
 }
 

@@ -146,7 +146,7 @@ test("risky ops: the judge only turns a prompt into an allow, never on the never
 			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
 		}
 		assert.equal(verdicts.length, 1, "the judge was never asked about excluded commands");
-		// escalation hidden behind quotes or backslashes is still escalation
+		// escalation, wrappers and quoting never match the plain-rm form
 		for (const cmd of ["'s'udo rm -rf ./dist", "s\\udo rm -rf ./dist", '"sudo" rm -rf /tmp/zk-x', "echo /home | x'a'rgs rm -rf /tmp/zk-x"]) {
 			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
 		}
@@ -154,7 +154,7 @@ test("risky ops: the judge only turns a prompt into an allow, never on the never
 		for (const cmd of ["rm -rf .git", "rm -rf ..", "rm -rf /etc/x", "rm -rf $HOME/x", "rm -rf ~/x", "rm -rf ./dist/../..", "rm -rf ."]) {
 			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
 		}
-		assert.equal(verdicts.length, 1, "nothing past the backstop or the escalation check reached the judge");
+		assert.equal(verdicts.length, 1, "nothing past the backstop reached the judge");
 		assert.match(verdicts[0], /UNTRUSTED DATA/);
 		const [entry] = readFileSync(ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 		assert.equal(entry.verdict, "allow");

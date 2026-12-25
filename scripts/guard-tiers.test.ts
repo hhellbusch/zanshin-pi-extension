@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { judgeCommand, judgeEnabled, parseVerdict } from "../lib/guard-judge.ts";
 import { askGuard, reportHerdrBlocked } from "../lib/guard-ui.ts";
-import { detectRiskyOp, hasNeverAutoOp, judgeAllowBackstop, judgeExcluded, scratchDeleteAllowed, scratchRoots } from "../lib/shell-command.ts";
+import { detectRiskyOp, judgeAllowBackstop, scratchDeleteAllowed, scratchRoots } from "../lib/shell-command.ts";
 
 const env = {} as NodeJS.ProcessEnv; // fixed roots: /tmp and /var/tmp
 const tier0 = (cmd: string) => scratchDeleteAllowed(cmd, env);
@@ -26,14 +26,52 @@ test("tier 0 allows recursive deletes strictly inside scratch roots", () => {
 		"rm -rf /tmp/a /var/tmp/b",
 		"rm -r /tmp/x/y/z",
 		"rm -rf -- /tmp/x",
+		"rm -r -f /tmp/x",
 		"rm --recursive --force /tmp/x",
-		"rm -rf '/tmp/with space'",
-		"rm -rf /tmp/x && echo done",
-		"cd /tmp && rm -rf /tmp/x",
+		"  rm -rf /tmp/x  \n",
+		"rm -rf /tmp/a.b/c-d_e@f+g",
 	]) {
 		assert.ok(detectRiskyOp(cmd), `the guard should flag it first: ${cmd}`);
 		assert.ok(tier0(cmd), `expected tier 0 allow: ${cmd}`);
 	}
+});
+
+test("tier 0 allows only a single plain rm of literal paths (raw-line whitelist)", () => {
+	for (const cmd of [
+		"rm -rf /tmp/x && echo hi",
+		'rm -rf "/tmp/x"',
+		"rm -rf '/tmp/with space'",
+		"rm -rf /tmp/x && echo done",
+		"cd /tmp && rm -rf /tmp/x",
+		"rm -rf /tmp/x; echo hi",
+		"rm -rf /tmp/x &",
+		"rm -rf /tmp/x | cat",
+		"rm -rf /tmp/x\necho hi",
+		"rm -rf /tmp/x\nrm -rf /home/u",
+		"rm -rf /tmp/x\\\n/home/u",
+		"rm -rf /tmp/x # comment",
+		"rm -rf /tmp/x > /dev/null",
+		"rm -rf /tmp/a\\ b",
+		"bash -c 'rm -rf /tmp/x'",
+		"env FOO=1 timeout 5 rm -rf /tmp/x",
+		"env rm -rf /tmp/x",
+		"command rm -rf /tmp/x",
+		"/bin/rm -rf /tmp/x",
+		"FOO=1 rm -rf /tmp/x",
+		"rm -rf /tmp/x /tmp/y -f",
+		"rm -rf /tmp/x -- /tmp/y",
+		"rm /tmp/x -rf",
+		"rm -rf /tmp/x\u00a0/home/u",
+		"rm -rf /tmp/\u202ex",
+		"rm -rf /tmp/\t/home/u/\u00e9",
+		"rm -rf /tmp/x/../../home/u",
+		"rm -rf /tmp/.. ",
+	]) {
+		assert.ok(!tier0(cmd), `expected a prompt: ${JSON.stringify(cmd)}`);
+	}
+	// a tab is a plain separator; a bare tab-separated second word is another path, still checked
+	assert.ok(tier0("rm\t-rf\t/tmp/x"));
+	assert.ok(!tier0("rm -rf /tmp/x\t/home/u"));
 });
 
 test("tier 0 does not allow scratch roots themselves, escapes, or non-literal paths", () => {
@@ -68,14 +106,16 @@ test("tier 0 does not allow scratch roots themselves, escapes, or non-literal pa
 		"rm -rf /home/x",
 		"rm -rf /tmpfoo",
 		"rm -rf /tmp/x --no-preserve-root",
+		"rm -rf --no-preserve-root /tmp/x",
 		"rm -rfi /tmp/x",
+		"rm -rf /tmp/x/\\",
 	]) {
 		assert.ok(detectRiskyOp(cmd), `the guard should flag it: ${cmd}`);
 		assert.ok(!tier0(cmd), `expected a prompt: ${cmd}`);
 	}
 });
 
-test("tier 0 keeps sudo, xargs, path mutators, other risky ops and unsure parses asking", () => {
+test("tier 0 keeps sudo, xargs, path mutators and other risky ops asking", () => {
 	for (const cmd of [
 		"sudo rm -rf /tmp/x",
 		"doas rm -rf /tmp/x",
@@ -88,14 +128,6 @@ test("tier 0 keeps sudo, xargs, path mutators, other risky ops and unsure parses
 		"find /tmp -exec rm -rf {} +",
 		"env -S 'rm -rf /tmp/x'",
 		"bash -c 'rm -rf /tmp/x $HOME'",
-	]) {
-		assert.ok(!tier0(cmd), `expected a prompt: ${cmd}`);
-	}
-	assert.ok(tier0("bash -c 'rm -rf /tmp/x'"), "a literal scratch delete inside bash -c is still scratch");
-});
-
-test("tier 0 does not read a quoted or backslashed sudo/xargs as anything else", () => {
-	for (const cmd of [
 		"'s'udo rm -rf /tmp/x",
 		"s\\udo rm -rf /tmp/x",
 		'"sudo" rm -rf /tmp/x',
@@ -106,27 +138,50 @@ test("tier 0 does not read a quoted or backslashed sudo/xargs as anything else",
 		'echo /home | "xargs" rm -rf /tmp/x',
 		"/usr/bin/s'u'do rm -rf /tmp/x",
 		"bash -c \"'s'udo rm -rf /tmp/x\"",
-	]) {
-		assert.ok(detectRiskyOp(cmd), `the guard should flag it: ${cmd}`);
-		assert.ok(!tier0(cmd), `tier 0 must prompt: ${cmd}`);
-		assert.ok(judgeExcluded(cmd), `the judge must not see: ${cmd}`);
-		assert.ok(!judgeAllowBackstop(cmd, "/work/app"), `no backstop pass: ${cmd}`);
-	}
-	assert.ok(judgeExcluded("'s'udo rm -rf ./dist"));
-});
-
-test("tier 0 gates on everything the line runs, not just the rm it understood", () => {
-	for (const cmd of [
-		"rm -rf /tmp/x\nsome_wrapper -- rm -rf /home/user/data", // an rm hidden inside an unknown command's arguments
+		"rm -rf /tmp/x\nsome_wrapper -- rm -rf /home/user/data",
 		"rm -rf /tmp/x; some_wrapper rm -rf $HOME",
 		"rm -rf /tmp/x && retry 3 chmod -R u+w /etc",
 	]) {
-		assert.ok(detectRiskyOp(cmd), cmd);
 		assert.ok(!tier0(cmd), `expected a prompt: ${cmd}`);
 	}
-	// a plain rm next to the scratch delete is not risky and does not get in the way
-	assert.ok(tier0("rm -rf /tmp/x && rm /tmp/y.txt"));
-	assert.ok(tier0("env FOO=1 timeout 5 rm -rf /tmp/x"));
+});
+
+test("review bypasses: a parser quoting or wrapper slip cannot become an allow", () => {
+	for (const cmd of [
+		// $'\\' mis-tokenized: swallowed the next command
+		"rm -rf /tmp/x; echo $'\\\\'; rm -rf /home/user # '",
+		"rm -rf dist; echo $'\\\\'; rm -rf /home/user # '",
+		// env -C changes the directory
+		"env -C /home/user rm -rf .ssh",
+		"env -C /work/app/.git rm -rf objects",
+		"env --chdir=/home/user rm -rf .ssh",
+	]) {
+		assert.ok(detectRiskyOp(cmd) || /^env/.test(cmd), `parsed or not, no allow: ${cmd}`);
+		assert.ok(!tier0(cmd), `no tier 0: ${cmd}`);
+		assert.ok(!judgeAllowBackstop(cmd, "/work/app"), `no backstop: ${cmd}`);
+	}
+});
+
+test("the never-auto list is detected and never allowed", () => {
+	for (const cmd of [
+		"mkfs.ext4 /dev/sda1",
+		"dd if=/dev/zero of=/dev/sda",
+		"shred -u secrets.txt",
+		"shred /tmp/x",
+		"chmod 777 /tmp/x",
+		"chmod 666 file",
+		"chmod -R 777 build",
+		"truncate -s 0 /tmp/app.log",
+		"truncate --size=0 app.log",
+		"cd build && shred -u key",
+		"bash -c 'mkfs /dev/sdb'",
+		"sudo rm -rf /var/cache/x",
+		"chmod -R u+w build",
+	]) {
+		assert.ok(detectRiskyOp(cmd), `flagged: ${cmd}`);
+		assert.ok(!tier0(cmd), `no tier 0: ${cmd}`);
+		assert.ok(!judgeAllowBackstop(cmd, "/work/app"), `no backstop pass: ${cmd}`);
+	}
 });
 
 test("tier 0 resolves a missing target through its nearest existing parent", () => {
@@ -180,33 +235,9 @@ test("tier 0 keeps system entries at the top of a scratch root asking", () => {
 	assert.ok(scratchDeleteAllowed("rm -rf /tmp/build/.cache", env), "dot dirs deeper down are fine");
 });
 
-test("the never-auto list is detected and kept from the judge", () => {
-	for (const cmd of [
-		"mkfs.ext4 /dev/sda1",
-		"dd if=/dev/zero of=/dev/sda",
-		"shred -u secrets.txt",
-		"shred /tmp/x",
-		"chmod 777 /tmp/x",
-		"chmod 666 file",
-		"chmod -R 777 build",
-		"truncate -s 0 /tmp/app.log",
-		"truncate --size=0 app.log",
-		"cd build && shred -u key",
-		"bash -c 'mkfs /dev/sdb'",
-	]) {
-		assert.ok(detectRiskyOp(cmd), `flagged: ${cmd}`);
-		assert.ok(hasNeverAutoOp(cmd), `never-auto: ${cmd}`);
-		assert.ok(judgeExcluded(cmd), `judge-excluded: ${cmd}`);
-		assert.ok(!tier0(cmd), `no tier 0: ${cmd}`);
-	}
-	assert.ok(judgeExcluded("sudo rm -rf /var/cache/x"));
-	assert.ok(!judgeExcluded("rm -rf node_modules"));
-	assert.ok(!judgeExcluded("chmod -R u+w build"));
-});
-
 // -- tier 2 --------------------------------------------------------------------
 
-test("judge backstop: only rm on literal paths strictly inside the cwd, never .git", () => {
+test("judge backstop: only a single plain rm strictly inside the cwd, never .git", () => {
 	const home = homedir();
 	const app = mkdtempSync("/tmp/zk-app-");
 	mkdirSync(join(app, "dist"));
@@ -215,10 +246,12 @@ test("judge backstop: only rm on literal paths strictly inside the cwd, never .g
 	symlinkSync(home, join(app, "homelink"));
 	symlinkSync(join(app, ".git"), join(app, "gitlink"));
 	for (const cmd of [
+		"rm -rf dist",
 		"rm -rf node_modules",
+		"rm -rf ./build",
 		"rm -rf ./dist",
 		"rm -rf dist/",
-		"rm -r build dist && npm run build",
+		"rm -r build dist",
 		"rm -rf -- dist",
 		"rm -rf .next .cache/x",
 		`rm -rf ${app}/dist`,
@@ -249,10 +282,12 @@ test("judge backstop: only rm on literal paths strictly inside the cwd, never .g
 		"rm -rf homelink",
 		"rm -rf homelink/projects",
 		"rm -rf",
+		"rm -rf -- -dist",
 		"rm -rf dist --no-preserve-root",
 		"cd sub && rm -rf dist",
 		"chmod -R u+w dist",
 		"rm -rf dist && chmod -R u+w dist",
+		"rm -r build dist && npm run build",
 		"rm -rf dist; shred -u key",
 		"ln -s /etc x && rm -rf x/y",
 		"sudo rm -rf dist",
@@ -260,13 +295,23 @@ test("judge backstop: only rm on literal paths strictly inside the cwd, never .g
 		"rm -rf dist\nsome_wrapper -- rm -rf $HOME",
 		"bash -c 'rm -rf dist $HOME'",
 		"find . -exec rm -rf {} +",
+		'rm -rf "dist"',
+		"rm -rf 'dist'",
+		"env rm -rf dist",
+		"env -C sub rm -rf dist",
+		"env -C /home/user rm -rf .ssh",
+		"env --chdir=sub rm -rf dist",
+		"command rm -rf dist",
+		"rm -rf dist\\\nfoo",
 	]) {
 		assert.ok(!judgeAllowBackstop(cmd, app), `expected the backstop to refuse: ${cmd}`);
 	}
-	// the cwd itself must be a project root, not /, home or an ancestor of home
-	for (const cwd of ["/", home, dirname(home), "relative"]) {
+	// the cwd itself must be a project root: not /, home, an ancestor of home, or .git
+	for (const cwd of ["/", home, dirname(home), "relative", join(app, ".git"), join(app, "sub", ".git")]) {
 		assert.ok(!judgeAllowBackstop("rm -rf dist", cwd), `cwd ${cwd}`);
+		assert.ok(!judgeAllowBackstop("rm -rf objects", cwd), `cwd ${cwd}`);
 	}
+	assert.ok(!judgeAllowBackstop("rm -rf objects", join(app, "gitlink")), "a symlink into .git is .git");
 });
 
 const reply = (content: unknown, init: { ok?: boolean; status?: number } = {}) =>
