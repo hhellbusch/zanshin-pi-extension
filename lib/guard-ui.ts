@@ -203,6 +203,15 @@ async function dialog(
 }
 
 /**
+ * One visible line for a guard's auto-allow: the UI when there is one (stderr
+ * would corrupt the TUI), stderr otherwise.
+ */
+export function notice(ctx: ExtensionContext, message: string): void {
+	if (ctx.hasUI) ctx.ui.notify(message, "info");
+	else console.error(message);
+}
+
+/**
  * Build a block reason string that includes optional user feedback.
  * Keeps block reason formatting consistent across all guards.
  */

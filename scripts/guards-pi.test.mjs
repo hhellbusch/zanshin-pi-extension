@@ -4,7 +4,7 @@
  * Run: node --test scripts/guards-pi.test.mjs
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -96,6 +96,22 @@ test("process guard titles name the command, not a regex", async () => {
 	await handlers["process-guard"].tool_call(bash("kill -15 4242"), ctx);
 	assert.equal(calls.select[0].title.split("\n")[0], "process-guard: kill -15 4242");
 	assert.equal(await handlers["process-guard"].tool_call(bash('git commit -m "drop pkill"'), ctx), undefined);
+});
+
+test("process guard: a plain kill of pi's own descendants runs with a notice, anything else still asks", async () => {
+	const guard = handlers["process-guard"].tool_call;
+	const child = spawn("sleep", ["60"], { stdio: "ignore" }); // this test process stands in for pi
+	try {
+		const { ctx, calls } = fakeCtx("/tmp");
+		assert.equal(await guard(bash(`kill -9 ${child.pid}`), ctx), undefined);
+		assert.equal(calls.select.length, 0);
+		assert.match(calls.notify[0], new RegExp(`allowed kill -9 ${child.pid}: every PID is a descendant of this pi process`));
+		const ask = [`kill ${child.pid} 1`, "kill 1", `kill ${process.pid}`, `kill -- -${child.pid}`, "kill $(pgrep sleep)", `kill ${child.pid} && echo done`];
+		for (const cmd of ask) assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
+		assert.equal(calls.select.length, ask.length);
+	} finally {
+		child.kill("SIGKILL");
+	}
 });
 
 test("risky ops: scratch deletes pass with a notice, everything else still asks", async () => {
