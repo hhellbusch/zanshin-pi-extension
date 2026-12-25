@@ -133,3 +133,78 @@ test("git commit dirs follow -C and cd", () => {
 	assert.deepEqual(gitCommitDirs("cd ~/w && git commit", "/repo"), [`${homedir()}/w`]);
 	assert.deepEqual(gitCommitDirs('echo "git commit" && git status', "/repo"), []);
 });
+
+// Forms a cross-family review found the parser missed. Where the parser cannot
+// read a segment with confidence it must fail closed, not drop the command.
+test("miss 1: env -S splits its value into a command", () => {
+	flagged(detectRiskyOp, ['env -S "rm -rf /"']);
+	flagged(detectForcePush, ['env -S "git push --force origin main"']);
+});
+
+test("miss 2: env - (empty environment)", () => {
+	flagged(detectRiskyOp, ["env - rm -rf /"]);
+	flagged(detectForcePush, ["env - git push -f origin main"]);
+});
+
+test("miss 3: clustered wrapper flags ending in a valued flag", () => {
+	flagged(detectRiskyOp, ["sudo -Eu root rm -rf /", "xargs -0n 1 rm -rf"]);
+	flagged(detectForcePush, ["env -iu PATH git push -f origin main"]);
+});
+
+test("miss 4: long wrapper options with a separate value", () => {
+	flagged(detectRiskyOp, ["sudo --user root rm -rf /"]);
+	flagged(detectForcePush, ["env --unset FOO git push -f origin main"]);
+	flagged(detectKill, ["xargs --max-args 1 kill -9", "nice --adjustment 10 pkill node"]);
+});
+
+test("miss 5: shell -c followed by more options", () => {
+	flagged(detectRiskyOp, ["bash -c -- 'rm -rf /'"]);
+	flagged(detectForcePush, ["sh -c -e 'git push -f origin main'"]);
+	flagged(detectKill, ["bash -c -l 'pkill node'"]);
+});
+
+test("miss 6: here-string into a shell", () => {
+	flagged(detectRiskyOp, ["bash <<< 'rm -rf /'"]);
+	flagged(detectForcePush, ["sh <<< 'git push -f origin main'"]);
+	flagged(detectPiPackageRemoval, ["bash <<< 'pi remove zanshin'"]);
+});
+
+test("miss 7: heredoc into a shell with a valued option or operand", () => {
+	flagged(detectRiskyOp, ["bash -o errexit <<EOF\nrm -rf /\nEOF", "bash -s arg <<EOF\nrm -rf /\nEOF"]);
+});
+
+test("miss 8: eval --", () => {
+	flagged(detectRiskyOp, ['eval -- "rm -rf /"']);
+});
+
+test("miss 9: command substitution inside or shaped like arithmetic", () => {
+	flagged(detectRiskyOp, ["echo $(( $(rm -rf /) ))", "$((rm -rf /); true)", 'echo "$(( $(rm -rf /) ))"']);
+});
+
+test("miss 10: process substitution glued to a word", () => {
+	flagged(detectRiskyOp, ["x=<(rm -rf /)"]);
+	flagged(detectKill, ["tee --output=>(pkill node)"]);
+});
+
+test("miss 11: coproc", () => {
+	flagged(detectRiskyOp, ["coproc rm -rf /", "coproc job { rm -rf /; }"]);
+});
+
+test("miss 12: escaped backtick inside backticks", () => {
+	flagged(detectRiskyOp, ["echo `echo \\`rm -rf /\\``"]);
+});
+
+test("miss 13: git push --repo=<remote> +refspec", () => {
+	assert.equal(detectForcePush("git push --repo=origin +main"), "force-push to protected branch (main/master/develop/release)");
+});
+
+test("miss 14: fuser -k in a cluster with a digit", () => {
+	flagged(detectKill, ["fuser -4k 3000/tcp"]);
+});
+
+test("miss 15: commit dirs after a subshell cd or cd -", () => {
+	assert.ok(gitCommitDirs("(cd /tmp && ls) && git commit -m wip", "/repo").includes("/repo"));
+	assert.deepEqual(gitCommitDirs("cd /tmp && cd - && git commit", "/repo"), ["/tmp", "/repo"]);
+	assert.deepEqual(gitCommitDirs("bash -c 'cd /tmp' && git commit", "/repo"), ["/repo", "/tmp"]);
+	// Not a miss: git rejects an attached -C<dir> ("unknown option"), so no commit runs.
+});

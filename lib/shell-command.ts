@@ -9,9 +9,14 @@
  *
  * This is not a shell. There is no globbing, expansion or alias handling.
  * It errs toward finding commands: $(...), backticks, process substitution,
- * `bash -c "..."`, `eval`, heredocs fed to a shell, `xargs`, `find -exec` and
- * wrappers such as sudo/env/timeout are followed. Text piped into a shell
- * (`curl ... | bash`) and commands run on other hosts (ssh) are not.
+ * `bash -c "..."`, `eval`, heredocs and here-strings fed to a shell, `xargs`,
+ * `find -exec` and wrappers such as sudo/env/timeout are followed. Text piped
+ * into a shell (`curl ... | bash`) and commands run on other hosts (ssh) are not.
+ *
+ * Fail closed: when a wrapper option is not one it knows (`sudo -Eu root`,
+ * `env -S "..."`, `xargs --max-args 1`) or `coproc` is used, the detectors
+ * also try the guard at every word of that command, quotes ignored, as the
+ * old regex guards did.
  *
  * No relative imports here, so tests can load this file with plain
  * `node --experimental-strip-types`.
@@ -24,12 +29,17 @@ export type Argv = string[];
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const KEYWORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"]);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-/** Commands that run another command, mapped to their options that take a separate value. */
+/**
+ * Commands that run another command, mapped to their options that take a
+ * separate value. Any other option makes the reading unsure (see unwrapped).
+ * env -S is left out on purpose: its value is a command line.
+ */
 const WRAPPERS = new Map<string, string[]>(Object.entries({
 	sudo: ["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"],
 	doas: ["-u", "-C"],
-	env: ["-u", "-C", "-S"],
+	env: ["-u", "-C"],
 	nice: ["-n"],
 	ionice: ["-c", "-n", "-p"],
 	nohup: [],
@@ -73,18 +83,34 @@ function closeQuote(s: string, open: number): number {
 	return s.length;
 }
 
-/** Command substitutions inside a double-quoted string still execute. */
+/** Index of the backtick closing the one at `open`; an escaped \` inside does not close it. */
+function closeBacktick(s: string, open: number): number {
+	for (let i = open + 1; i < s.length; i++) {
+		if (s[i] === "\\") i++;
+		else if (s[i] === "`") return i;
+	}
+	return s.length;
+}
+
+/** The script inside backticks, where a backslash quotes only $, ` and \. */
+const backtickBody = (s: string, open: number, end: number): string =>
+	s.slice(open + 1, end).replace(/\\([$`\\])/g, "$1");
+
+/**
+ * Command substitutions inside a double-quoted string still execute. $(( ))
+ * is read as commands too: it can hold $(...) or be `$((cmd); cmd)`.
+ */
 function substitutionsIn(s: string, into: string[]): void {
 	for (let i = 0; i < s.length; i++) {
 		if (s[i] === "\\") i++;
 		else if (s[i] === "$" && s[i + 1] === "(") {
 			const end = closeParen(s, i + 1);
-			if (s[i + 2] !== "(") into.push(s.slice(i + 2, end));
+			into.push(s.slice(i + 2, end));
 			i = end;
 		} else if (s[i] === "`") {
-			const end = s.indexOf("`", i + 1);
-			into.push(s.slice(i + 1, end < 0 ? s.length : end));
-			i = end < 0 ? s.length : end;
+			const end = closeBacktick(s, i);
+			into.push(backtickBody(s, i, end));
+			i = end;
 		}
 	}
 }
@@ -95,11 +121,14 @@ interface Heredoc {
 	owner: Argv;
 }
 
-/** A heredoc is a script when it feeds a shell that has no script or -c operand. */
-function feedsShell(owner: Argv): boolean {
-	const cmd = unwrap(owner);
-	return SHELLS.has(base(cmd[0] ?? "")) && cmd.slice(1).every((a) => a.startsWith("-"));
-}
+/** Heredoc and here-string text is read as a script when any word of its command is a shell. */
+const feedsShell = (owner: Argv): boolean => owner.some((w) => SHELLS.has(base(w)));
+
+/**
+ * Commands that run in a subshell (parentheses, substitutions, scripts fed to
+ * a shell): a `cd` there does not move the commands after it.
+ */
+const SUBSHELL = new WeakSet<Argv>();
 
 /**
  * Split a command line into simple commands. Nested commands (substitutions,
@@ -109,15 +138,18 @@ export function splitCommands(line: string): Argv[] {
 	const out: Argv[] = [];
 	const nested: string[] = [];
 	const heredocs: Heredoc[] = [];
+	const hereStrings: string[] = [];
 	let argv: Argv = [];
 	let word = "";
 	let inWord = false;
-	// What the next completed word is: an argument, a redirect target (dropped), or a heredoc delimiter.
-	let next: "arg" | "redirect" | "heredoc" | "heredoc-strip" = "arg";
+	let depth = 0; // ( ) nesting
+	// What the next completed word is: an argument, a redirect target (dropped), a here-string, or a heredoc delimiter.
+	let next: "arg" | "redirect" | "herestring" | "heredoc" | "heredoc-strip" = "arg";
 
 	const endWord = () => {
 		if (!inWord) return;
 		if (next === "arg") argv.push(word);
+		else if (next === "herestring") hereStrings.push(word);
 		else if (next !== "redirect") {
 			heredocs.push({ delim: word, stripTabs: next === "heredoc-strip", owner: argv });
 		}
@@ -125,11 +157,23 @@ export function splitCommands(line: string): Argv[] {
 		word = "";
 		inWord = false;
 	};
+	const subshell = (body: string) => {
+		for (const cmd of splitCommands(body)) {
+			SUBSHELL.add(cmd);
+			out.push(cmd);
+		}
+	};
 	const endCommand = () => {
 		endWord();
-		if (argv.length > 0) out.push(argv);
+		next = "arg";
+		if (feedsShell(argv)) nested.push(...hereStrings);
+		hereStrings.length = 0;
+		if (argv.length > 0) {
+			if (depth !== 0) SUBSHELL.add(argv);
+			out.push(argv);
+		}
 		argv = [];
-		for (const body of nested.splice(0)) out.push(...splitCommands(body));
+		for (const body of nested.splice(0)) subshell(body);
 	};
 	// Consume heredoc bodies after the newline at `nl`; returns the last consumed index.
 	const readHeredocs = (nl: number): number => {
@@ -144,7 +188,7 @@ export function splitCommands(line: string): Argv[] {
 				if ((doc.stripTabs ? text.replace(/^\t+/, "") : text) === doc.delim) break;
 				body.push(text);
 			}
-			if (feedsShell(doc.owner)) out.push(...splitCommands(body.join("\n")));
+			if (feedsShell(doc.owner)) subshell(body.join("\n"));
 		}
 		return pos - 1;
 	};
@@ -175,15 +219,15 @@ export function splitCommands(line: string): Argv[] {
 			inWord = true;
 			i = end;
 		} else if (c === "`") {
-			let end = line.indexOf("`", i + 1);
-			if (end < 0) end = line.length;
-			nested.push(line.slice(i + 1, end));
+			const end = closeBacktick(line, i);
+			nested.push(backtickBody(line, i, end));
 			word += line.slice(i, end + 1);
 			inWord = true;
 			i = end;
-		} else if (after === "(" && (c === "$" || ((c === "<" || c === ">") && !inWord))) {
+		} else if (after === "(" && (c === "$" || c === "<" || c === ">")) {
+			// $(...), <(...), >(...) also mid-word (x=<(cmd)); $(( )) too, see substitutionsIn
 			const end = closeParen(line, i + 1);
-			if (line[i + 2] !== "(") nested.push(line.slice(i + 2, end)); // $(( )) is arithmetic
+			nested.push(line.slice(i + 2, end));
 			word += line.slice(i, end + 1);
 			inWord = true;
 			i = end;
@@ -197,6 +241,8 @@ export function splitCommands(line: string): Argv[] {
 			i = readHeredocs(i);
 		} else if (c === ";" || c === "|" || c === "(" || c === ")" || (c === "&" && after !== ">")) {
 			endCommand();
+			if (c === "(") depth++;
+			else if (c === ")") depth--;
 		} else if (c === ">" || c === "<" || c === "&") {
 			// A bare fd number before the operator (2>, 1>&2) is not an argument.
 			if (inWord && /^\d+$/.test(word)) {
@@ -205,7 +251,7 @@ export function splitCommands(line: string): Argv[] {
 			} else endWord();
 			let j = c === "&" ? i + 1 : i;
 			if (line.startsWith("<<<", j)) {
-				next = "redirect";
+				next = "herestring";
 				i = j + 2;
 			} else if (line.startsWith("<<", j)) {
 				j += 2;
@@ -230,63 +276,109 @@ export function splitCommands(line: string): Argv[] {
 	return out;
 }
 
-/** Strip leading assignments, shell keywords and wrapper commands (sudo, env, xargs, ...). */
-export function unwrap(argv: Argv): Argv {
+/**
+ * Strip leading assignments, shell keywords and wrapper commands (sudo, env,
+ * xargs, ...). `sure` is false when a wrapper option is not a known one (it
+ * may take a value, so the command could start later) or `coproc` is used.
+ */
+function unwrapped(argv: Argv): { cmd: Argv; sure: boolean } {
 	let i = 0;
+	let sure = true;
 	for (;;) {
-		while (i < argv.length && (KEYWORDS.has(argv[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i]))) i++;
+		while (i < argv.length && (KEYWORDS.has(argv[i]) || argv[i] === "coproc" || ASSIGNMENT.test(argv[i]))) {
+			if (argv[i++] === "coproc") sure = false; // `coproc NAME { ...; }`
+		}
 		const name = base(argv[i] ?? "");
 		const valued = WRAPPERS.get(name);
-		if (!valued) return argv.slice(i);
-		if (name === "command" && /^-[vV]$/.test(argv[i + 1] ?? "")) return []; // a lookup, not a run
+		if (!valued) return { cmd: argv.slice(i), sure };
+		if (name === "command" && /^-[vV]$/.test(argv[i + 1] ?? "")) return { cmd: [], sure }; // a lookup, not a run
 		i++;
-		while (i < argv.length && argv[i].startsWith("-") && argv[i] !== "-") {
+		while (i < argv.length && argv[i].startsWith("-")) {
 			const opt = argv[i++];
 			if (opt === "--") break;
 			if (valued.includes(opt)) i++;
+			else sure = false;
 		}
 		if (name === "timeout") i++; // the duration operand
 	}
 }
 
-function addCommand(cmd: Argv, out: Argv[], depth: number): void {
+/** Strip leading assignments, shell keywords and wrapper commands (sudo, env, xargs, ...). */
+export function unwrap(argv: Argv): Argv {
+	return unwrapped(argv).cmd;
+}
+
+/** Every word position of `text` as a possible command, quotes ignored: the fallback for unsure segments. */
+function looseCommands(text: string): Argv[] {
+	const out: Argv[] = [];
+	for (const part of text.split(/[;&|()<>`\n]/)) {
+		const words = part.split(/[\s'"\\]+/).filter(Boolean);
+		words.forEach((_, k) => out.push(words.slice(k)));
+	}
+	return out;
+}
+
+/** One simple command from splitCommands: its unwrapped form to `out`, the fallback reading to `unsure` if needed. */
+function addSegment(argv: Argv, out: Argv[], depth: number, unsure?: Argv[]): void {
+	const { cmd, sure } = unwrapped(argv);
+	addCommand(cmd, out, depth, unsure);
+	if (!sure) unsure?.push(...looseCommands(argv.join(" ")));
+}
+
+function addCommand(cmd: Argv, out: Argv[], depth: number, unsure?: Argv[]): void {
 	if (cmd.length === 0) return;
 	out.push(cmd);
 	if (depth >= 4) return;
 	const name = base(cmd[0]);
 	if (SHELLS.has(name)) {
 		const flag = cmd.findIndex((a, k) => k > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(a));
-		if (flag > 0 && cmd[flag + 1] !== undefined) out.push(...commandsIn(cmd[flag + 1], depth + 1));
+		if (flag < 0) return;
+		// The script follows -c; if more options come first (-c -- '...'), read every operand as a script.
+		const rest = cmd.slice(flag + 1);
+		const option = (a: string) => /^[-+]/.test(a);
+		const scripts = option(rest[0] ?? "") ? rest.filter((a) => !option(a)) : rest.slice(0, 1);
+		for (const script of scripts) out.push(...commandsIn(script, depth + 1, unsure));
 	} else if (name === "eval") {
-		out.push(...commandsIn(cmd.slice(1).join(" "), depth + 1));
+		const args = cmd.slice(1);
+		if (args[0] === "--") args.shift();
+		out.push(...commandsIn(args.join(" "), depth + 1, unsure));
 	} else if (name === "find") {
 		cmd.forEach((a, k) => {
 			if (!/^-(?:exec|execdir|ok|okdir)$/.test(a)) return;
 			let end = k + 1;
 			while (end < cmd.length && cmd[end] !== ";" && cmd[end] !== "+") end++;
-			addCommand(unwrap(cmd.slice(k + 1, end)), out, depth + 1);
+			addSegment(cmd.slice(k + 1, end), out, depth + 1, unsure);
 		});
 	}
 }
 
-/** Every simple command `line` would run, wrappers removed, nested scripts included. */
-export function commandsIn(line: string, depth = 0): Argv[] {
+/**
+ * Every simple command `line` would run, wrappers removed, nested scripts
+ * included. Commands the parser is unsure of go to `unsure` when given.
+ */
+export function commandsIn(line: string, depth = 0, unsure?: Argv[]): Argv[] {
 	const out: Argv[] = [];
-	for (const argv of splitCommands(line)) addCommand(unwrap(argv), out, depth);
+	for (const argv of splitCommands(line)) addSegment(argv, out, depth, unsure);
 	return out;
 }
 
+/** commandsIn, then the fallback readings of segments it was unsure of. What detectors check. */
+function candidates(line: string): Argv[] {
+	const unsure: Argv[] = [];
+	return [...commandsIn(line, 0, unsure), ...unsure];
+}
+
 function firstLabel(line: string, label: (cmd: Argv) => string | null): string | null {
-	for (const cmd of commandsIn(line)) {
+	for (const cmd of candidates(line)) {
 		const hit = label(cmd);
 		if (hit) return hit;
 	}
 	return null;
 }
 
-/** True when a short-flag cluster (-rf) contains `short`, or `long` appears verbatim. */
+/** True when a short-flag cluster (-rf, -4k) contains `short`, or `long` appears verbatim. */
 function hasFlag(args: Argv, short: string, long?: string): boolean {
-	return args.some((a) => a === long || (/^-[A-Za-z]+$/.test(a) && a.includes(short)));
+	return args.some((a) => a === long || (/^-[A-Za-z0-9]+$/.test(a) && a.includes(short)));
 }
 
 // -- git -----------------------------------------------------------------------
@@ -311,7 +403,9 @@ export function forcePushLabel(cmd: Argv): string | null {
 	const sub = gitSubcommand(cmd);
 	if (sub < 0 || cmd[sub] !== "push") return null;
 	const args = cmd.slice(sub + 1);
-	const refspecs = args.filter((a) => !a.startsWith("-")).slice(1); // first operand is the remote
+	const operands = args.filter((a) => !a.startsWith("-"));
+	// the first operand is the remote, unless --repo names it
+	const refspecs = args.some((a) => a === "--repo" || a.startsWith("--repo=")) ? operands : operands.slice(1);
 	const force =
 		args.some((a) => a === "--force" || a.startsWith("--force-with-lease") || /^-[A-Za-z]*f[A-Za-z]*$/.test(a)) ||
 		refspecs.some((r) => r.startsWith("+"));
@@ -332,26 +426,40 @@ export function detectForcePush(line: string): string | null {
 /**
  * secrets/url/relative-link guards: directories where `line` runs
  * `git commit`, resolved from `cwd`. Follows `git -C <dir>` and an earlier
- * `cd <dir>`; other ways of changing directory are not tracked.
+ * `cd <dir>`. `cd -`, and a cd that may not persist (in a subshell, wrapped,
+ * or read by the fallback), add a directory instead of replacing the current
+ * one. Other ways of changing directory are not tracked.
  */
 export function gitCommitDirs(line: string, cwd: string): string[] {
 	const dirs = new Set<string>();
-	let here = cwd;
-	for (const cmd of commandsIn(line)) {
-		const name = base(cmd[0]);
-		if (name === "cd" || name === "pushd") {
-			const to = cmd.slice(1).find((a) => a === "-" || !a.startsWith("-"));
-			if (to === undefined) here = homedir();
-			else if (to !== "-") here = resolve(here, to.replace(/^~(?=\/|$)/, homedir()));
-			continue;
-		}
-		const sub = gitSubcommand(cmd);
-		if (sub < 0 || cmd[sub] !== "commit") continue;
-		let dir = here;
-		for (let k = 1; k < sub; k++) {
-			if (cmd[k] === "-C" && cmd[k + 1] !== undefined) dir = resolve(dir, cmd[++k]);
-		}
-		dirs.add(dir);
+	let here = [cwd];
+	let prev: string[] | undefined; // OLDPWD, once the line has changed directory
+	for (const argv of splitCommands(line)) {
+		const lead = argv.find((w) => !KEYWORDS.has(w) && !ASSIGNMENT.test(w));
+		const direct = !SUBSHELL.has(argv) && (lead === "cd" || lead === "pushd");
+		const unsure: Argv[] = [];
+		const cmds: Argv[] = [];
+		addSegment(argv, cmds, 0, unsure);
+		[...cmds, ...unsure].forEach((cmd, k) => {
+			const name = base(cmd[0]);
+			if (name === "cd" || name === "pushd") {
+				const to = cmd.slice(1).find((a) => a === "-" || !a.startsWith("-"));
+				const moved =
+					to === "-" ? prev : here.map((h) => (to === undefined ? homedir() : resolve(h, to.replace(/^~(?=\/|$)/, homedir()))));
+				if (!moved) return;
+				if (direct && k === 0 && to !== "-") [prev, here] = [here, moved];
+				else here = [...new Set([...here, ...moved])];
+				return;
+			}
+			const sub = gitSubcommand(cmd);
+			if (sub < 0 || cmd[sub] !== "commit") return;
+			for (let dir of here) {
+				for (let j = 1; j < sub; j++) {
+					if (cmd[j] === "-C" && cmd[j + 1] !== undefined) dir = resolve(dir, cmd[++j]);
+				}
+				dirs.add(dir);
+			}
+		});
 	}
 	return [...dirs];
 }
@@ -436,5 +544,5 @@ export function isPiPackageRemoval(cmd: Argv): boolean {
 }
 
 export function detectPiPackageRemoval(line: string): boolean {
-	return commandsIn(line).some(isPiPackageRemoval);
+	return candidates(line).some(isPiPackageRemoval);
 }
