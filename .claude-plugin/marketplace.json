@@ -1,0 +1,15 @@
+{
+  "name": "zanshin-kit",
+  "owner": {
+    "name": "Henry Hellbusch",
+    "url": "https://github.com/hhellbusch"
+  },
+  "plugins": [
+    {
+      "name": "zanshin",
+      "source": "./",
+      "description": "Portable working discipline for coding agents: verify before done, check the premise, push back on unsafe asks, careful deletes, real handoffs.",
+      "category": "productivity"
+    }
+  ]
+}

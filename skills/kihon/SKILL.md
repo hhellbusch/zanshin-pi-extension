@@ -5,7 +5,6 @@ description: >
   lint, ansible, helm, kustomize, python, typescript, structured edit. Use when
   the user says /kihon or asks for strict mode, secret hygiene, or stack basics.
 argument-hint: "[domain] [optional path or topic]"
-allowed-tools: Read Grep Glob Shell
 ---
 
 # Kihon — Basics (Invoked)

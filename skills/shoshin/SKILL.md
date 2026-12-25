@@ -6,7 +6,6 @@ description: >
   "beginner's mind", checks framing or scope drift, resumes from a handoff or
   checkpoint, or before /spar when the problem may be mis-stated.
 argument-hint: "[file path | topic | inline content from conversation]"
-allowed-tools: Read Grep Glob Shell SemanticSearch
 ---
 
 # Shoshin — Beginner's Mind (Invoked)

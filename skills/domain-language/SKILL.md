@@ -6,7 +6,6 @@ description: >
   Use when the user says /domain-language, "term audit", "glossary drift",
   "who owns this word", or "do these names mean the same thing?".
 argument-hint: "[term | path | topic]"
-allowed-tools: Read Grep Glob Shell
 ---
 
 # Domain language — term alignment (invoked)

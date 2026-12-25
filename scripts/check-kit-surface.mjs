@@ -198,6 +198,21 @@ for (const f of PLUGIN_MANIFESTS) {
   if (!existsSync(skillsPath)) fail(`${f}: skills path does not exist (${skillsField})`);
 }
 
+// Claude Code auto-discovers skills/ and hooks/, so its manifest has no skills field.
+// Every manifest must still carry the same version, or hosts cache stale copies.
+const versioned = [...PLUGIN_MANIFESTS, ".claude-plugin/plugin.json", "package.json"];
+const versions = new Map();
+for (const f of versioned) {
+  try {
+    versions.set(f, JSON.parse(read(f) || "{}").version);
+  } catch {
+    fail(`${f}: invalid JSON`);
+  }
+}
+if (new Set(versions.values()).size > 1) {
+  fail(`manifest versions differ: ${[...versions].map(([f, v]) => `${f}=${v}`).join(", ")}`);
+}
+
 const kitIndex = read("kit/README.md");
 if (/Plan:\s*Rails/.test(kitIndex)) {
   fail("kit/README.md still calls DESIGN-PHILOSOPHY a plan");

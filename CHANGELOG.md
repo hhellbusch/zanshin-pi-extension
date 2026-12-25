@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code plugin: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` (one-step `/plugin install zanshin --marketplace hhellbusch/zanshin-pi-extension`), and a `SessionStart` hook that loads `kit/L0.md`.
+- `kit/L0.md`: about 160 words of always-on defaults (verify before done, premise check, safeguard pushback, careful deletes, scope, handoff fields). Codex users paste it into `AGENTS.md`.
+- Surface check fails when manifest versions differ.
+
+### Changed
+
+- `spar`, `checkpoint`, and `whats-next` descriptions are trigger phrases. Held-out paraphrase "Play devil's advocate..." now loads spar on Sonnet (2/2, was 0/2).
+- README leads with Claude Code and Codex installs.
+
+### Removed
+
+- Cursor-era `allowed-tools:` frontmatter. Claude Code reads that field, but the Cursor tool names (`Shell`, `StrReplace`) do not exist there.
+
 ## [0.3.1] - 2026-10-29
 
 ### Changed

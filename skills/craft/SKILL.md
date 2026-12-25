@@ -6,7 +6,6 @@ description: >
   phased delivery. Use when the user says /craft or asks to review for craft /
   CoC / glue-vs-program / shared-config blast radius.
 argument-hint: "[file path | diff | design | inline content from conversation]"
-allowed-tools: Read Grep Glob Shell SemanticSearch
 ---
 
 # Craft — Engineering Principles (Invoked)

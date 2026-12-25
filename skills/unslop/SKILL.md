@@ -4,7 +4,6 @@ description: >-
   Cut AI tells from writing. Use when the user says /unslop, "unslop this",
   or asks to strip AI patterns from a draft, doc, or essay.
 argument-hint: "[file path | inline content from conversation]"
-allowed-tools: Read Grep Glob
 ---
 
 # Unslop — Cut AI Tells (Invoked)
