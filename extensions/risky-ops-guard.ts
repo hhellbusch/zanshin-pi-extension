@@ -25,7 +25,8 @@
  *   realpath. Scratch roots (SCRATCH_ROOTS in lib/shell-command.ts):
  *   /tmp, /var/tmp, $TMPDIR ($XDG_RUNTIME_DIR is not one: live sockets).
  *   Not allowed, so still asked: top-level system entries (.X11-unix,
- *   systemd-private-*, tmux-*, ssh-*), *   a scratch root itself, relative paths, `..`, $VAR, substitutions, globs,
+ *   systemd-private-*, tmux-*, ssh-*), a scratch root itself, relative
+ *   paths, `..`, $VAR, substitutions, globs,
  *   ~, symlinks that leave scratch, sudo/doas/su, xargs, lines that also run
  *   ln/mv/mount, and any other risky operation in the same line. `find
  *   -delete` is not detected by the parser, so it never reaches this guard.
