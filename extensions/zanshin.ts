@@ -2,19 +2,16 @@
  * Package layout:
  *   kit/        -- Raw markdown depth. Any tool can read these directly.
  *                 WORKING-STYLE.md is the canonical working discipline doc.
- *   extensions/ -- Pi-only. This file adds the L0 compact prompt +
- *                 absolute kit paths to the Pi system prompt as a
- *                 <zanshin> section from before_agent_start. No changes
- *                 needed for Copilot users.
+ *   extensions/ -- Pi-only. This file adds kit/L0.md to the Pi system
+ *                 prompt as a <zanshin> section from before_agent_start.
  *   skills/     -- AgentSkills standard (SKILL.md per command). Discovered
  *                 natively by Copilot CLI, Claude Code, and Pi. Add with:
  *                 /skills add <path-to-skills-dir>
  *
- * Distilled Zanshin L0 -- always injected. Full markdown ships in this package
- * under ../kit/ (WORKING-STYLE.md, STYLE.md, STYLE.template.md).
+ * kit/L0.md is always injected. Full markdown ships in this package under ../kit/.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -29,13 +26,6 @@ import {
 
 const extensionDir = dirname(fileURLToPath(import.meta.url));
 const kitDir = join(extensionDir, "..", "kit");
-const docsDir = join(extensionDir, "..", "docs");
-const kitWorking = join(kitDir, "WORKING-STYLE.md");
-const kitEngineering = join(kitDir, "ENGINEERING-PRINCIPLES.md");
-const kitArtifacts = join(kitDir, "AGILE-ARTIFACT-DISCIPLINE.md");
-const kitStyle = join(kitDir, "STYLE.md");
-const kitTemplate = join(kitDir, "STYLE.template.md");
-const codingConventions = join(docsDir, "CODING-CONVENTIONS.md");
 
 const CHECKPOINT_THRESHOLD = 5;
 
@@ -90,40 +80,22 @@ function isoUtcNow(): string {
 	return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function kitPathBlock(): string {
-	if (!existsSync(kitWorking)) {
+/**
+ * L0 is kit/L0.md: the same defaults Claude Code loads from the plugin's
+ * SessionStart hook and Codex users paste into AGENTS.md. One source, so the
+ * harnesses cannot drift, and the always-on prompt stays small for local models.
+ */
+function zanshinSection(): string {
+	const l0 = join(kitDir, "L0.md");
+	if (!existsSync(l0)) {
 		return (
-			"**Kit files not found** next to this extension (unexpected after `pi install`). " +
-			"Ask the user for the path to `WORKING-STYLE.md` if depth is needed."
+			"**Zanshin kit not found** next to this extension (unexpected after `pi install`). " +
+			"Ask the user for the path to the zanshin `kit/` directory if depth is needed."
 		);
 	}
-	return (
-		"**Kit (read when task needs full detail -- not every turn):**\n" +
-		`- \`${kitWorking}\` -- full working discipline\n` +
-		`- \`${kitEngineering}\` -- engineering principles (DRY, KISS, SRP, YAGNI, CoC, orchestration vs program)\n` +
-		`- \`${kitArtifacts}\` -- artifact discipline (JBGE, TAGRI, document late)\n` +
-		`- \`${kitStyle}\` -- style defaults\n` +
-		`- \`${kitTemplate}\` -- blank style template\n` +
-		`- \`${join(kitDir, "DESIGN-PHILOSOPHY.md")}\` -- stance map (CoC, omakase, borrowings)\n` +
-		`- \`${join(kitDir, "kihon")}/\` -- fixed forms (\`/kihon <domain>\`)\n` +
-		`- \`${codingConventions}\` -- extension source file conventions (ASCII-safe, TypeScript style)`
-	);
+	const body = readFileSync(l0, "utf8").trim();
+	return `${body}\n\nZanshin kit, for depth only when a task needs it: \`${kitDir}/\``;
 }
-
-/**
- * Minimal L0 -- just failure modes, available commands, and auto-behaviors.
- * Full discipline lives in kit/WORKING-STYLE.md (read on demand).
- */
-const ZANSHIN_L0 = `\
-## Zanshin
-
-Three failure modes: (1) **Cross-session statelessness** -- commit decisions to files; use the repo as truth. (2) **Context compaction** -- re-read files before depending on their contents. (3) **Fluent-but-wrong** -- challenge significant outputs; do not fabricate.
-
-**Commands:** \`/spar [target]\` .. \`/shoshin\` .. \`/kaeshi [goal]\` .. \`/yomi [action]\` .. \`/craft [target]\` .. \`/domain-language [term]\` .. \`/kihon <domain>\` .. \`/unslop [target]\` .. \`/checkpoint\` .. \`/push <topic>\` .. \`/pop\` .. \`/stack\`
-
-**Auto-behaviors:** Notifies on session start when an existing project is detected (run \`/shoshin\`). Surfaces a checkpoint reminder after ${CHECKPOINT_THRESHOLD} file writes. Stack state persists across sessions.
-
-**Collaboration:** Shorter over longer. Cut before adding. Ask a sharp question when context is incomplete \u2014 don't infer silently. No pleasantries. No filler. **Shoshin posture:** verify framing against source documents; run \`/shoshin\` for deliberate assumption-checking. **Craft posture:** KISS over clever; SRP; DRY on real divergence; prefer one house path over a toggle forest; name glue-vs-program tension in CI/Ansible; on shared defaults/policies name who inherits; run \`/craft\` for deliberate principle review. **Kihon:** fixed forms for easy pitfalls (\`/kihon <domain>\`) \u2014 not craft judgment. **Artifact discipline:** JBGE default; TAGRI before expanding docs; document what proved true.`;
 
 export default function (pi: ExtensionAPI) {
 	// Command handlers run even while the agent is streaming. They wait for
@@ -184,7 +156,7 @@ export default function (pi: ExtensionAPI) {
 	// A named section, not a returned systemPrompt: pi diffs sections and only
 	// patches what changed, so the cached prompt prefix survives across turns.
 	pi.on("before_agent_start", async (event) => {
-		event.systemPromptOptions.sections.zanshin = `${ZANSHIN_L0}\n\n${kitPathBlock()}`;
+		event.systemPromptOptions.sections.zanshin = zanshinSection();
 	});
 
 	// - Progressive bookkeeping: track file writes -

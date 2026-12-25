@@ -243,8 +243,10 @@ test("zanshin adds a prompt section instead of replacing the system prompt", asy
 		prompt: "hi",
 	};
 	assert.equal(await handlers.zanshin.before_agent_start(event, fakeCtx("/tmp").ctx), undefined);
-	assert.match(event.systemPromptOptions.sections.zanshin, /^## Zanshin/);
-	assert.match(event.systemPromptOptions.sections.zanshin, /\/spar \[target\]/);
+	const section = event.systemPromptOptions.sections.zanshin;
+	const l0 = readFileSync(new URL("../kit/L0.md", import.meta.url), "utf8").trim();
+	assert.ok(section.startsWith(l0), "section is kit/L0.md, the same text Claude Code and Codex get");
+	assert.match(section, /kit\/`$/);
 });
 
 test("skill commands point at the skill file and queue safely", async () => {
