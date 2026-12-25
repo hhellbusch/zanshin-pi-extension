@@ -114,7 +114,7 @@ Registered by `extensions/zanshin.ts`. Fire without any command.
 
 ## Guard extensions
 
-Eight guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
+Nine guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
 
 ### At-a-glance
 
@@ -123,9 +123,10 @@ Eight guard extensions run automatically — no command needed. They intercept t
 | `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
 | `risky-ops-guard` | `bash` tool call | Confirm | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
-| `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `kill -9`, `kill -SIGKILL`, `fuser -k` |
-| `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` to main, master, develop, release |
-| `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, OpenAI keys, Slack tokens in staged content |
+| `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`) |
+| `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec`; main, master, develop, release labelled protected |
+| `pi-uninstall-guard` | `bash` tool call | **Hard block** | `pi remove` / `pi uninstall` anywhere in the command |
+| `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, `sk-` API keys (OpenAI, Anthropic, LiteLLM), Slack tokens in staged content |
 | `url-commit-guard` | `bash` tool call — `git commit` | Confirm | Broken external URLs (`https://`) in new markdown lines |
 | `relative-link-guard` | `bash` tool call — `git commit` | Confirm | Broken relative links in new markdown lines |
 
@@ -157,13 +158,13 @@ If there are uncommitted changes, the guard prompts:
 - **No, commit first** — cancels; model commits, then switches
 - **No, stash first** — runs `git stash push -m dirty-repo-guard` and proceeds
 
-In non-interactive mode, cancels by default.
+Escape cancels. In non-interactive mode, cancels by default.
 
 ---
 
 ### `risky-ops-guard`
 
-Fires on `bash` commands that contain destructive filesystem operations. Prompts for explicit confirmation before proceeding. Covered patterns:
+Fires on `bash` commands that run destructive filesystem operations. Prompts for explicit confirmation before proceeding. Commands are parsed, so `git rm -r --cached`, `grep "rm -rf"`, and heredoc text do not trigger it; `sudo`, `xargs`, `find -exec`, and `bash -c` are followed. Covered patterns:
 
 - `rm -rf` / `rm -r` / `rm --recursive`
 - `chmod -R` (recursive permission change)
@@ -179,13 +180,13 @@ Single-file `rm <file>` is intentionally not covered — low blast radius.
 
 ### `process-guard`
 
-Fires on `bash` commands that terminate processes. Prompts for confirmation before proceeding. Covered patterns: `pkill`, `killall`, `kill -9`, `kill -SIGKILL`, `kill -SIGTERM`, `fuser -k`, and `lsof ... | xargs kill` pipelines.
+Fires on `bash` commands that terminate processes. Prompts for confirmation before proceeding. Covered: `pkill`, `killall`, `fuser -k`, and `kill` with any signal, including `lsof ... | xargs kill` pipelines. Not prompted: `kill $!` and job specs such as `kill %1` (processes the agent's shell started), `kill -0` (liveness probe), and commit messages or grep patterns that only mention these commands.
 
 ---
 
 ### `git-force-push-guard`
 
-Fires on `bash` commands containing `git push --force` or `git push -f`. Force-pushes rewrite history that other sessions and harvest cycles depend on — they break the repo as the truth anchor.
+Fires on `bash` commands that force-push: `--force`, `-f` (also in clusters such as `-uf`), `--force-with-lease`, or a `+refspec`. Force-pushes rewrite history that other sessions and harvest cycles depend on — they break the repo as the truth anchor.
 
 If the push targets a protected branch (main, master, develop, release), the guard shows the command and prompts for confirmation. Force-pushes to unprotected branches are also flagged but with lower severity.
 
@@ -205,11 +206,13 @@ Patterns checked (all on new `+` diff lines only):
 | `access_token: <value>` | access token |
 | `-----BEGIN RSA/EC/OPENSSH PRIVATE KEY-----` | private key (PEM) |
 | `ghp_[36 chars]` | GitHub personal access token |
-| `sk-[32+ chars]` | OpenAI API key |
+| `sk-...`, `sk-proj-...`, `sk-ant-...` (20+ chars) | API key (OpenAI, Anthropic, LiteLLM) |
 | `xoxb-...-...` | Slack bot token |
 | `AKIA[20 chars]` | AWS access key ID |
 
-False positives (example values, placeholder strings) can be cleared with an obviously fake value (`your-password-here`) or an inline comment.
+False positives (example values, placeholder strings) can be cleared with an obviously fake value (`your-password-here`). Comments do not clear a hit.
+
+The guard runs before the command does, so in `git add -A && git commit` the files that command stages are not scanned. Stage first, then commit, when it matters.
 
 ---
 

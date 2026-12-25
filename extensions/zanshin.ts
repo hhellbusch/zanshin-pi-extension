@@ -2,9 +2,10 @@
  * Package layout:
  *   kit/        -- Raw markdown depth. Any tool can read these directly.
  *                 WORKING-STYLE.md is the canonical working discipline doc.
- *   extensions/ -- Pi-only. This file injects the L0 compact prompt +
- *                 absolute kit paths into the Pi system prompt via
- *                 session_start. No changes needed for Copilot users.
+ *   extensions/ -- Pi-only. This file adds the L0 compact prompt +
+ *                 absolute kit paths to the Pi system prompt as a
+ *                 <zanshin> section from before_agent_start. No changes
+ *                 needed for Copilot users.
  *   skills/     -- AgentSkills standard (SKILL.md per command). Discovered
  *                 natively by Copilot CLI, Claude Code, and Pi. Add with:
  *                 /skills add <path-to-skills-dir>
@@ -21,7 +22,6 @@ import {
 	checkpointUserMessage,
 	formatResumeGitState,
 	hasPlanningScope,
-	listPlanningProjects,
 	parseGitResume,
 	resolveCheckpointArg,
 	resolveShoshinArg,
@@ -38,6 +38,53 @@ const kitTemplate = join(kitDir, "STYLE.template.md");
 const codingConventions = join(docsDir, "CODING-CONVENTIONS.md");
 
 const CHECKPOINT_THRESHOLD = 5;
+
+const skillPath = (name: string): string =>
+	join(extensionDir, "..", "skills", name, "SKILL.md");
+
+/**
+ * Commands that only hand the model a skill file plus the user's target.
+ * The skill is the single source of truth for the procedure; keep prompt
+ * text out of here so the two cannot drift. `noTarget` is used verbatim
+ * when the command is run without arguments.
+ */
+const SKILL_COMMANDS: Array<{ name: string; description: string; noTarget: string }> = [
+	{
+		name: "spar",
+		description: "Adversarial review -- steel-man arguments against the current approach",
+		noTarget: "Target: the current approach or most recent decision.",
+	},
+	{
+		name: "kaeshi",
+		description: "Inversion -- what would guarantee failure?",
+		noTarget: "Target: the current goal, plan, or most recent decision.",
+	},
+	{
+		name: "yomi",
+		description: "Second-order -- and then what?",
+		noTarget: "Target: the action or change under discussion.",
+	},
+	{
+		name: "craft",
+		description: "Apply engineering principles (incl. CoC, orchestration vs program)",
+		noTarget: "Target: pending git diff, or the code/design under discussion.",
+	},
+	{
+		name: "domain-language",
+		description: "Audit domain terms -- evidence only, do not redefine",
+		noTarget: "Ask which established term to audit.",
+	},
+	{
+		name: "kihon",
+		description: "Basics / fixed forms -- easy pitfalls and quality signals",
+		noTarget: "Ask which domain if unclear (shell, secrets, git, k8s, ...). See kit/kihon/README.md.",
+	},
+	{
+		name: "unslop",
+		description: "Cut AI tells from a draft",
+		noTarget: "Target: the most recent draft in conversation, or ask which file.",
+	},
+];
 
 function isoUtcNow(): string {
 	return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -76,9 +123,14 @@ Three failure modes: (1) **Cross-session statelessness** -- commit decisions to 
 
 **Auto-behaviors:** Notifies on session start when an existing project is detected (run \`/shoshin\`). Surfaces a checkpoint reminder after ${CHECKPOINT_THRESHOLD} file writes. Stack state persists across sessions.
 
-**Collaboration:** Shorter over longer. Cut before adding. Ask a sharp question when context is incomplete — don't infer silently. No pleasantries. No filler. **Shoshin posture:** verify framing against source documents; run \`/shoshin\` for deliberate assumption-checking. **Craft posture:** KISS over clever; SRP; DRY on real divergence; prefer one house path over a toggle forest; name glue-vs-program tension in CI/Ansible; on shared defaults/policies name who inherits; run \`/craft\` for deliberate principle review. **Kihon:** fixed forms for easy pitfalls (\`/kihon <domain>\`) — not craft judgment. **Artifact discipline:** JBGE default; TAGRI before expanding docs; document what proved true.`;
+**Collaboration:** Shorter over longer. Cut before adding. Ask a sharp question when context is incomplete \u2014 don't infer silently. No pleasantries. No filler. **Shoshin posture:** verify framing against source documents; run \`/shoshin\` for deliberate assumption-checking. **Craft posture:** KISS over clever; SRP; DRY on real divergence; prefer one house path over a toggle forest; name glue-vs-program tension in CI/Ansible; on shared defaults/policies name who inherits; run \`/craft\` for deliberate principle review. **Kihon:** fixed forms for easy pitfalls (\`/kihon <domain>\`) \u2014 not craft judgment. **Artifact discipline:** JBGE default; TAGRI before expanding docs; document what proved true.`;
 
 export default function (pi: ExtensionAPI) {
+	// Command handlers run even while the agent is streaming. They wait for
+	// idle first, but a run can start during a later await; followUp queues
+	// the prompt in that case and behaves like a plain send when idle.
+	const prompt = (text: string) => pi.sendUserMessage(text, { deliverAs: "followUp" });
+
 	// - State -
 
 	let stack: string[] = [];
@@ -129,9 +181,10 @@ export default function (pi: ExtensionAPI) {
 
 	// - System prompt: minimal L0 -
 
+	// A named section, not a returned systemPrompt: pi diffs sections and only
+	// patches what changed, so the cached prompt prefix survives across turns.
 	pi.on("before_agent_start", async (event) => {
-		const block = `${ZANSHIN_L0}\n\n${kitPathBlock()}`;
-		return { systemPrompt: `${event.systemPrompt}\n\n${block}` };
+		event.systemPromptOptions.sections.zanshin = `${ZANSHIN_L0}\n\n${kitPathBlock()}`;
 	});
 
 	// - Progressive bookkeeping: track file writes -
@@ -151,16 +204,6 @@ export default function (pi: ExtensionAPI) {
 				"Zanshin: uncommitted changes since last checkpoint -- run /checkpoint",
 				"warning",
 			);
-
-			const projects = listPlanningProjects(ctx.cwd);
-			const hasBrief =
-				projects.length > 0 || existsSync(join(ctx.cwd, ".planning", "BRIEF.md"));
-			if (!hasBrief) {
-				ctx.ui.notify(
-					"Zanshin: no project brief found -- run /brief to create one",
-					"info",
-				);
-			}
 		}
 	});
 
@@ -178,38 +221,27 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
-	// - /spar -
+	// - Skill commands -
 
-	pi.registerCommand("spar", {
-		description: "Adversarial review -- steel-man arguments against the current approach",
-		handler: async (args, ctx) => {
-			const target =
-				args?.trim() || "the current approach or most recent decision";
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply Zanshin spar discipline to: ${target}.\n\n` +
-					`Generate 3--5 arguments against it. For each use this structure:\n\n` +
-					`**N. [Argument title]**\n` +
-					`Type: Structural | Presentation | Scope | Evidence | Consistency\n` +
-					`The argument: [steel-manned -- strongest version, not a strawman]\n` +
-					`Why it matters: [what breaks or weakens if this is valid -- concrete]\n` +
-					`Strength: Strong | Moderate | Weak -- [one sentence]\n\n` +
-					`Close with a Self-Audit:\n\n` +
-					`**Self-Audit**\n` +
-					`Strongest: [N] -- [why this one actually matters]\n` +
-					`Weakest: [N] -- [why this might be contrarian pattern-matching]\n` +
-					`What I might be missing: [blind spots in this review itself]\n\n` +
-					`End with: "Where am I right, and where am I pattern-matching into a devil's advocate role?"`,
-			);
-		},
-	});
+	for (const { name, description, noTarget } of SKILL_COMMANDS) {
+		pi.registerCommand(name, {
+			description,
+			handler: async (args, ctx) => {
+				const target = args?.trim();
+				await ctx.waitForIdle();
+				prompt(
+					`Apply ${name} (${description}). Read and follow \`${skillPath(name)}\` in full.\n\n` +
+						(target ? `Target: ${target}` : noTarget),
+				);
+			},
+		});
+	}
 
 	// - /shoshin -
 
 	pi.registerCommand("shoshin", {
 		description: "Surface assumptions collaboratively before proceeding",
 		handler: async (args, ctx) => {
-			const shoshinSkill = join(extensionDir, "..", "skills", "shoshin", "SKILL.md");
 			const target = args?.trim();
 			await ctx.waitForIdle();
 			const resolved = resolveShoshinArg(ctx.cwd, target);
@@ -231,111 +263,7 @@ export default function (pi: ExtensionAPI) {
 					`Project: ${resolved.name}. Revalidate \`${join(resolved.dir, "whats-next.md")}\` before mutating. ` +
 					"A named project stays selected when another brief is newer.";
 			}
-			pi.sendUserMessage(
-				`Apply shoshin. Read and follow \`${shoshinSkill}\` in full.\n\n${projectNote}`,
-			);
-		},
-	});
-
-	// - /kaeshi -
-
-	pi.registerCommand("kaeshi", {
-		description: "Inversion -- what would guarantee failure?",
-		handler: async (args, ctx) => {
-			const skill = join(extensionDir, "..", "skills", "kaeshi", "SKILL.md");
-			const target = args?.trim();
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply kaeshi (inversion). Read and follow \`${skill}\` in full.\n\n` +
-					(target
-						? `Target / goal: ${target}`
-						: "Target: the current goal, plan, or most recent decision."),
-			);
-		},
-	});
-
-	// - /yomi -
-
-	pi.registerCommand("yomi", {
-		description: "Second-order -- and then what?",
-		handler: async (args, ctx) => {
-			const skill = join(extensionDir, "..", "skills", "yomi", "SKILL.md");
-			const target = args?.trim();
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply yomi (second-order / reading ahead). Read and follow \`${skill}\` in full.\n\n` +
-					(target
-						? `Action / change: ${target}`
-						: "Target: the action or change under discussion."),
-			);
-		},
-	});
-
-	// - /craft -
-
-	pi.registerCommand("craft", {
-		description: "Apply engineering principles (incl. CoC, orchestration vs program)",
-		handler: async (args, ctx) => {
-			const craftSkill = join(extensionDir, "..", "skills", "craft", "SKILL.md");
-			const target = args?.trim();
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply craft (engineering principles). Read and follow \`${craftSkill}\` in full.\n\n` +
-					(target
-						? `Target: ${target}`
-						: "Target: pending git diff, or the code/design under discussion."),
-			);
-		},
-	});
-
-	// - /domain-language -
-
-	pi.registerCommand("domain-language", {
-		description: "Audit domain terms -- evidence only, do not redefine",
-		handler: async (args, ctx) => {
-			const skill = join(extensionDir, "..", "skills", "domain-language", "SKILL.md");
-			const target = args?.trim();
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply domain-language audit. Read and follow \`${skill}\` in full.\n\n` +
-					(target
-						? `Term or path: ${target}`
-						: "Ask which established term to audit."),
-			);
-		},
-	});
-
-	// - /kihon -
-
-	pi.registerCommand("kihon", {
-		description: "Basics / fixed forms -- easy pitfalls and quality signals",
-		handler: async (args, ctx) => {
-			const skill = join(extensionDir, "..", "skills", "kihon", "SKILL.md");
-			const target = args?.trim();
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply kihon (basics / fixed forms). Read and follow \`${skill}\` in full.\n\n` +
-					(target
-						? `Arguments: ${target}`
-						: "Ask which domain if unclear (shell, secrets, git, k8s, …). See kit/kihon/README.md."),
-			);
-		},
-	});
-
-	// - /unslop -
-
-	pi.registerCommand("unslop", {
-		description: "Cut AI tells from a draft",
-		handler: async (args, ctx) => {
-			const unslopSkill = join(extensionDir, "..", "skills", "unslop", "SKILL.md");
-			const target = args?.trim();
-			await ctx.waitForIdle();
-			pi.sendUserMessage(
-				`Apply unslop. Read and follow \`${unslopSkill}\` in full.\n\n` +
-					(target
-						? `Target: ${target}`
-						: "Target: the most recent draft in conversation, or ask which file."),
-			);
+			prompt(`Apply shoshin. Read and follow \`${skillPath("shoshin")}\` in full.\n\n${projectNote}`);
 		},
 	});
 
@@ -348,35 +276,34 @@ export default function (pi: ExtensionAPI) {
 
 			const resolved = resolveCheckpointArg(ctx.cwd, args?.trim());
 			if (resolved.status === "framing") {
-				pi.sendUserMessage(
-					"Name a project: `/checkpoint <project>`. Do not write a handoff from a prose target.",
-				);
+				prompt("Name a project: `/checkpoint <project>`. Do not write a handoff from a prose target.");
 				return;
 			}
 			if (resolved.status === "ambiguous") {
-				pi.sendUserMessage(
+				prompt(
 					`More than one project has a BRIEF.md (${resolved.projects.join(", ")}). ` +
 						"Pass `/checkpoint <project>`. Do not write a handoff, and do not pick the newest brief.",
 				);
 				return;
 			}
 			if (resolved.status === "missing") {
-				pi.sendUserMessage(
-					`No .planning/${resolved.name}/. Name a project directory under .planning/.`,
-				);
+				prompt(`No .planning/${resolved.name}/. Name a project directory under .planning/.`);
 				return;
 			}
 
 			const cpFile = join(resolved.dir, "whats-next.md");
-			const checkpointSkill = join(extensionDir, "..", "skills", "checkpoint", "SKILL.md");
 			let branch = "unknown";
 			let hash = "unknown";
 			let subject = "no git repo";
 			try {
-				const { stdout } = await pi.exec("bash", [
-					"-c",
-					"printf '%s\\0%s\\0%s' \"$(git branch --show-current)\" \"$(git rev-parse --short HEAD)\" \"$(git log -1 --format=%s)\"",
-				]);
+				const { stdout } = await pi.exec(
+					"bash",
+					[
+						"-c",
+						"printf '%s\\0%s\\0%s' \"$(git branch --show-current)\" \"$(git rev-parse --short HEAD)\" \"$(git log -1 --format=%s)\"",
+					],
+					{ cwd: ctx.cwd },
+				);
 				const parsed = parseGitResume(stdout);
 				branch = parsed.branch;
 				hash = parsed.hash;
@@ -401,14 +328,14 @@ export default function (pi: ExtensionAPI) {
 			checkpointNotified = false;
 			pi.appendEntry("zanshin-changes", { count: 0 });
 
-			pi.sendUserMessage(
+			prompt(
 				checkpointUserMessage({
 					cpFile,
 					projectName: resolved.name,
 					gitState,
 					commitSubject: subject,
 					stackState,
-					skillPath: checkpointSkill,
+					skillPath: skillPath("checkpoint"),
 				}),
 			);
 		},

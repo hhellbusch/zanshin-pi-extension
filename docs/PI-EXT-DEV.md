@@ -22,10 +22,11 @@ Safe iteration on Pi extensions without hitting cache staleness, loader errors, 
 
 ```
 submodules/<name>/
-├── package.json              # devDependency: typescript, tsc
+├── package.json              # devDependencies: typescript, pinned pi-coding-agent
 ├── tsconfig.json             # strict mode, noEmit
 ├── scripts/
-│   └── validate-extensions.mjs  # jiti-based loader simulation
+│   ├── link-pi.mjs              # links node_modules to the managed Pi install, checks the pin
+│   └── validate-extensions.mjs  # loads each extension through Pi's own loader
 ├── extensions/               # *.ts files — each must export a default function
 │   └── zanshin.ts            # your extension
 ├── lib/                      # utility modules — NO default export required
@@ -56,7 +57,7 @@ export default function (pi: ExtensionAPI) {
 
 Key guard patterns:
 - **`tool_call` + `return { block: true, reason: "..." }`** — hard block, no confirm
-- **`pi.sendUserMessage("...")` + `return { block: true, reason: "..." }`** — soft block with context (model sees why)
+- **`pi.sendUserMessage("...", { deliverAs: "steer" })` + `return { block: true, reason: "..." }`** — soft block with context (model sees why). `deliverAs` is required: `tool_call` runs while the agent streams.
 - **`pi.appendEntry("key", { value })`** — store state across tool calls (flags, counters, hashes)
 - **`tool_result`** — reset flags after successful commits, detect review commands
 
@@ -114,7 +115,8 @@ cd submodules/<name> && npm test
 `npm test` is what the push guard runs. It is `test:core` then `test:pi`.
 
 - `npm run test:offline` (alias `test:core`) — surface audit and planning tests. No Pi install and no `tsc`. Use this for skill and kit edits in a Codex or Cursor checkout.
-- `npm run test:pi` — `tsc --noEmit` plus `scripts/validate-extensions.mjs`. Required when `extensions/` or `lib/` change, and included in `npm test` so the push guard still checks the Pi adapter.
+- `npm run test:pi` — pin check, `tsc --noEmit`, `scripts/validate-extensions.mjs`, and the guard wiring test (`scripts/guards-pi.test.mjs`). Required when `extensions/` or `lib/` change, and included in `npm test` so the push guard still checks the Pi adapter.
+- Only the latest Pi is supported. `devDependencies` pins it; `npm run link-pi` points `node_modules` at the managed install (offline) and `npm run check` fails if `node_modules` holds a different version. After `pi update`, bump the pin and rerun `npm test`.
 
 ### Cache is separate from submodule
 

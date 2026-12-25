@@ -71,11 +71,15 @@ function parseFrontmatterName(md, skill) {
   return name[1].trim();
 }
 
+/** Literal pi.registerCommand("x") calls plus `name: "x"` rows of the SKILL_COMMANDS table. */
 function registeredCommands(src) {
   const names = [];
   const re = /pi\.registerCommand\(\s*"([a-z0-9-]+)"/g;
   let m;
   while ((m = re.exec(src))) names.push(m[1]);
+  const table = src.match(/const SKILL_COMMANDS\b[\s\S]*?\n\];/);
+  const rowRe = /\bname:\s*"([a-z0-9-]+)"/g;
+  while (table && (m = rowRe.exec(table[0]))) names.push(m[1]);
   return names;
 }
 
