@@ -2,7 +2,7 @@
  * risky-ops-guard.ts
  *
  * Intercepts bash tool calls that contain destructive file-system operations
- * and requires explicit user confirmation before proceeding.
+ * and, unless a tier below clears it, requires explicit user confirmation.
  *
  * Covered:
  *   - rm -rf / rm -fr / rm -r -f / rm --recursive --force (any target)
@@ -18,14 +18,46 @@
  * `grep "rm -rf"` and heredoc bodies that mention these commands do not
  * trigger it, while `sudo rm -rf`, `find -exec rm -rf` and `bash -c "..."` do.
  *
+ * Tiers, in order (a flagged command runs the first one that applies):
+ *
+ *   Tier 0, deterministic allow, no prompt. `rm -r`/`rm -rf` whose every
+ *   target is a literal absolute path strictly inside a scratch root, after
+ *   realpath. Scratch roots (SCRATCH_ROOTS in lib/shell-command.ts):
+ *   /tmp, /var/tmp, $TMPDIR, $XDG_RUNTIME_DIR. Not allowed, so still asked:
+ *   a scratch root itself, relative paths, `..`, $VAR, substitutions, globs,
+ *   ~, symlinks that leave scratch, sudo/doas/su, xargs, lines that also run
+ *   ln/mv/mount, and any other risky operation in the same line. `find
+ *   -delete` is not detected by the parser, so it never reaches this guard.
+ *   Each auto-allow shows a one-line notice (notify, or stderr without a UI).
+ *
+ *   Never auto-allowed by any tier, judge included: mkfs, dd of=/dev/*,
+ *   shred, chmod 777/666 (world-writable), truncate -s 0; also anything run
+ *   through sudo/doas/su.
+ *
+ *   Tier 2, local-model judge, off unless ZANSHIN_GUARD_JUDGE=local (see
+ *   lib/guard-judge.ts). Asks the llama-server on 127.0.0.1:8080 to rule on
+ *   the command. It can only turn a prompt into an allow; timeout, error or
+ *   an unparsable reply keeps the prompt. Decisions go to
+ *   ~/.local/state/zanshin/guard-ledger.jsonl.
+ *
+ *   Tier 3, the prompt. While it is open the pane is reported to herdr as
+ *   blocked (lib/guard-ui.ts), so a stalled session is visible.
+ *
  * Not covered (intentionally left to the operator):
  *   - Plain `rm <file>` -- single-file removal, low blast radius.
  *   - `> file` shell redirects -- too noisy to intercept at this layer.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { askGuard, blockReason } from "../lib/guard-ui.js";
-import { detectRiskyOp } from "../lib/shell-command.js";
+import { judgeCommand, judgeEnabled } from "../lib/guard-judge.js";
+import { detectRiskyOp, judgeExcluded, scratchDeleteAllowed } from "../lib/shell-command.js";
+
+/** One visible line: the UI when there is one (stderr would corrupt the TUI), stderr otherwise. */
+function notice(ctx: ExtensionContext, message: string): void {
+	if (ctx.hasUI) ctx.ui.notify(message, "info");
+	else console.error(message);
+}
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
@@ -37,6 +69,21 @@ export default function (pi: ExtensionAPI) {
 
 		const preview =
 			command.length > 120 ? `${command.slice(0, 120)}...` : command;
+
+		// Tier 0: recursive deletes confined to scratch space.
+		if (scratchDeleteAllowed(command)) {
+			notice(ctx, `risky-ops-guard: allowed ${match} inside scratch space: ${preview}`);
+			return;
+		}
+
+		// Tier 2: local-model judge, opt-in. Can only turn the prompt into an allow.
+		if (judgeEnabled() && !judgeExcluded(command)) {
+			const judged = await judgeCommand(command, ctx.cwd);
+			if (judged.verdict === "allow") {
+				notice(ctx, `risky-ops-guard: judge allowed ${match}: ${judged.reason || preview}`);
+				return;
+			}
+		}
 
 		const result = await askGuard(pi, ctx, {
 			title: `risky-ops-guard: ${match}`,

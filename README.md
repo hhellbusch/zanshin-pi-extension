@@ -122,7 +122,7 @@ Nine guard extensions run automatically — no command needed. They intercept to
 |-----------|----------|------|----------------|
 | `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
-| `risky-ops-guard` | `bash` tool call | Confirm | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
+| `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
 | `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`) |
 | `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec`; main, master, develop, release labelled protected |
 | `pi-uninstall-guard` | `bash` tool call | **Hard block** | `pi remove` / `pi uninstall` anywhere in the command |
@@ -175,6 +175,13 @@ Fires on `bash` commands that run destructive filesystem operations. Prompts for
 - `truncate -s 0` (zero out a file)
 
 Single-file `rm <file>` is intentionally not covered — low blast radius.
+
+A flagged command goes through tiers, first match wins:
+
+0. **Scratch allow, no prompt.** `rm -r`/`rm -rf` whose every target is a literal absolute path strictly inside `/tmp`, `/var/tmp`, `$TMPDIR` or `$XDG_RUNTIME_DIR` (after `realpath`; a scratch root itself, `..`, `$VAR`, globs, `~`, relative paths, symlinks out of scratch, `sudo`/`xargs` and lines that also run `ln`/`mv`/`mount` still prompt). A one-line notice shows each auto-allow.
+1. **Never auto-allowed:** `mkfs`, `dd of=/dev/*`, `shred`, `chmod 777`/`666`, `truncate -s 0`, anything under `sudo`/`doas`/`su`. They prompt, and the judge never sees them.
+2. **Local-model judge, off by default.** With `ZANSHIN_GUARD_JUDGE=local`, a local llama-server (`127.0.0.1:8080`, model `qwen4-35b-a3b`) rules on the rest with a 4 s timeout. It can only turn a prompt into an allow; any error, timeout or unparsable reply prompts. Decisions are appended to `~/.local/state/zanshin/guard-ledger.jsonl`. Tune it with `~/bin/llm-batch node --experimental-strip-types scripts/guard-judge-eval.ts` (cases in `scripts/guard-judge-cases.jsonl`). `ZANSHIN_GUARD_JUDGE_URL`/`_MODEL` override the endpoint.
+3. **Prompt.** Every guard dialog reports the pane to [herdr](https://herdr.dev) as blocked while it is open and as working again after (only with `HERDR_ENV=1` and `HERDR_PANE_ID`). By default this goes over pi's `herdr:blocked` event, which herdr's own pi integration listens on; `ZANSHIN_HERDR_REPORT=cli` runs `herdr pane report-agent` instead, `off` disables it.
 
 ---
 

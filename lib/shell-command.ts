@@ -21,8 +21,9 @@
  * No relative imports here, so tests can load this file with plain
  * `node --experimental-strip-types`.
  */
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 /** One simple command: its words with quotes removed. */
 export type Argv = string[];
@@ -504,6 +505,12 @@ export function detectKill(line: string): string | null {
 /** Device paths that are safe dd targets. */
 const HARMLESS_DEVICE = /^of=\/dev\/(?:null|stdout|stderr|fd\/\d+)$/;
 
+/** chmod argument whose "other" (last) octal digit has the write bit: 2, 3, 6, 7. */
+const worldWritable = (args: Argv): boolean => args.some((a) => /^[0-7]?[0-7]{2}[2367]$/.test(a));
+const ddToDevice = (args: Argv): boolean => args.some((a) => a.startsWith("of=/dev/") && !HARMLESS_DEVICE.test(a));
+const truncatesToZero = (args: Argv): boolean =>
+	args.some((a, k) => a === "-s0" || a === "--size=0" || ((a === "-s" || a === "--size") && args[k + 1] === "0"));
+
 /** risky-ops-guard: label for a destructive file-system command, or null. */
 export function riskyOpLabel(cmd: Argv): string | null {
 	const name = base(cmd[0]);
@@ -513,25 +520,146 @@ export function riskyOpLabel(cmd: Argv): string | null {
 	}
 	if (name === "chmod") {
 		if (hasFlag(args, "R", "--recursive")) return "chmod -R (recursive permission change)";
-		// "other" (last) octal digit has the write bit: 2, 3, 6, 7
-		if (args.some((a) => /^[0-7]?[0-7]{2}[2367]$/.test(a))) return "chmod world-writable (other write bit set)";
+		if (worldWritable(args)) return "chmod world-writable (other write bit set)";
 	}
 	if (name === "shred") return "shred (secure erase)";
-	if (name === "dd" && args.some((a) => a.startsWith("of=/dev/") && !HARMLESS_DEVICE.test(a))) {
-		return "dd writing to block device";
-	}
+	if (name === "dd" && ddToDevice(args)) return "dd writing to block device";
 	if (name === "mkfs" || name.startsWith("mkfs.")) return "mkfs (filesystem format)";
-	if (
-		name === "truncate" &&
-		args.some((a, k) => a === "-s0" || a === "--size=0" || ((a === "-s" || a === "--size") && args[k + 1] === "0"))
-	) {
-		return "truncate -s 0 (zero out file)";
-	}
+	if (name === "truncate" && truncatesToZero(args)) return "truncate -s 0 (zero out file)";
 	return null;
 }
 
 export function detectRiskyOp(line: string): string | null {
 	return firstLabel(line, riskyOpLabel);
+}
+
+// -- risky-ops-guard tiers -------------------------------------------------------
+
+/**
+ * Operations never auto-allowed by any tier or the judge: mkfs, dd to a
+ * device, shred, chmod 777/666 (world-writable, also with -R), truncate -s 0.
+ */
+export function neverAutoOp(cmd: Argv): boolean {
+	const name = base(cmd[0]);
+	const args = cmd.slice(1);
+	return (
+		name === "shred" ||
+		name === "mkfs" ||
+		name.startsWith("mkfs.") ||
+		(name === "dd" && ddToDevice(args)) ||
+		(name === "chmod" && worldWritable(args)) ||
+		(name === "truncate" && truncatesToZero(args))
+	);
+}
+
+/**
+ * Words that put a line outside tiers 0 and 2: privilege escalation, and
+ * xargs/parallel (targets arrive on stdin, so the argv is not the whole story).
+ * Matched on the raw text, so a stray mention only costs a prompt.
+ */
+const ESCALATION = /\b(?:sudo|doas|pkexec|su|xargs|parallel)\b/;
+
+/** Commands that can re-point a path between the check and the delete (symlink, rename, mount). */
+const PATH_MUTATORS = new Set(["ln", "mv", "mount", "bindfs"]);
+
+/** True when the line contains a never-auto operation (read at every position the detectors read). */
+export function hasNeverAutoOp(line: string): boolean {
+	return candidates(line).some(neverAutoOp);
+}
+
+/** True when the line is outside the judge's reach: never-auto operations and privilege escalation. */
+export function judgeExcluded(line: string): boolean {
+	return hasNeverAutoOp(line) || ESCALATION.test(line);
+}
+
+/**
+ * Scratch roots for tier 0, the single list. `TMPDIR` and `XDG_RUNTIME_DIR`
+ * are added when set to an absolute path that is not `/` and does not contain
+ * the home directory.
+ */
+export const SCRATCH_ROOTS = ["/tmp", "/var/tmp"] as const;
+export const SCRATCH_ROOT_ENV = ["TMPDIR", "XDG_RUNTIME_DIR"] as const;
+
+function realpathOrNull(p: string): string | null {
+	try {
+		return realpathSync(p);
+	} catch {
+		return null;
+	}
+}
+
+/** Resolved scratch roots that exist on this machine. */
+export function scratchRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+	const home = realpathOrNull(homedir()) ?? homedir();
+	const roots = new Set<string>();
+	for (const raw of [...SCRATCH_ROOTS, ...SCRATCH_ROOT_ENV.map((name) => env[name] ?? "")]) {
+		if (!raw.startsWith("/")) continue;
+		const real = realpathOrNull(raw);
+		if (!real || real === "/" || real === home || home.startsWith(real + sep)) continue;
+		roots.add(real);
+	}
+	return [...roots];
+}
+
+/** Absolute path with symlinks resolved; for a path that does not exist yet, its nearest existing parent resolved plus the rest. */
+function realish(abs: string): string | null {
+	const rest: string[] = [];
+	for (let cur = abs; ; ) {
+		const real = realpathOrNull(cur);
+		if (real !== null) return join(real, ...rest.reverse());
+		const parent = dirname(cur);
+		if (parent === cur) return null;
+		rest.push(basename(cur));
+		cur = parent;
+	}
+}
+
+/** Characters that make a word more than a literal path once a shell is done with it. */
+const NOT_LITERAL = /[$`*?[\]{}~!#(){}<>|&;\n\\]/;
+const BENIGN_RM_FLAG = /^-[rRfvd]+$/;
+const BENIGN_RM_LONG = new Set(["--recursive", "--force", "--verbose", "--dir", "--one-file-system", "--preserve-root"]);
+
+/** The operands of an `rm` that tier 0 can reason about, or null for options or an `--` it does not know. */
+function rmTargets(args: Argv): string[] | null {
+	const targets: string[] = [];
+	let operands = false;
+	for (const a of args) {
+		if (operands || !a.startsWith("-")) targets.push(a);
+		else if (a === "--") operands = true;
+		else if (!BENIGN_RM_FLAG.test(a) && !BENIGN_RM_LONG.has(a)) return null;
+	}
+	return targets;
+}
+
+/**
+ * Tier 0 of risky-ops-guard: may this line's recursive deletes run without a
+ * prompt? Yes only when every risky operation in it is `rm -r`/`rm -rf` and
+ * every target
+ *   - is a literal absolute path (no $VAR, substitution, glob, ~, brace, `..`),
+ *   - after realpath (a missing target is judged by its nearest existing
+ *     parent) lies strictly inside a scratch root, never the root itself.
+ * Not for lines with sudo/doas/su/xargs/parallel, with ln/mv/mount, or that
+ * the parser was unsure about. Nothing else is touched: every other risky
+ * operation, including never-auto ones, keeps prompting.
+ */
+export function scratchDeleteAllowed(line: string, env: NodeJS.ProcessEnv = process.env): boolean {
+	if (ESCALATION.test(line)) return false;
+	const unsure: Argv[] = [];
+	const cmds = commandsIn(line, 0, unsure);
+	if (unsure.length > 0 || cmds.some((c) => PATH_MUTATORS.has(base(c[0])))) return false;
+	const hits = cmds.filter((c) => riskyOpLabel(c) !== null);
+	if (hits.length === 0 || hits.some((c) => base(c[0]) !== "rm")) return false;
+	const roots = scratchRoots(env);
+	if (roots.length === 0) return false;
+	return hits.every((c) => {
+		const targets = rmTargets(c.slice(1));
+		if (!targets || targets.length === 0) return false;
+		return targets.every((t) => {
+			if (!t.startsWith("/") || NOT_LITERAL.test(t) || t.split("/").includes("..")) return false;
+			const real = realish(t);
+			return real !== null && roots.some((root) => real.startsWith(root + sep));
+		});
+	});
 }
 
 // -- pi-uninstall-guard --------------------------------------------------------
