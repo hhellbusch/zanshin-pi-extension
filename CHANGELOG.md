@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commit guards scan the repo the commit runs in (`git -C`, `cd`), and markdown outside the current subdirectory.
 - `dirty-repo-guard`: Escape cancels instead of proceeding.
 - `secrets-guard` catches `sk-proj-`, `sk-ant-`, and 22-character LiteLLM keys.
+- Command parser fails closed: unknown wrapper options (`sudo -Eu`, `env -S`) and `coproc` fall back to raw-text matching; shell here-strings, `bash -c --`, `eval --`, `x=<(...)`, `$(( $(...) ))`, nested backticks, `--repo=` refspecs and `fuser -4k` are caught; subshell `cd` and `cd -` no longer hide the commit's repo.
 
 ### Changed
 
