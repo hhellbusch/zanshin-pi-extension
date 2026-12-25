@@ -104,16 +104,24 @@ test("tier 0 resolves a missing target through its nearest existing parent", () 
 	}
 });
 
-test("scratch roots: TMPDIR and XDG_RUNTIME_DIR count, unsafe values do not", () => {
+test("scratch roots: TMPDIR counts, XDG_RUNTIME_DIR and unsafe values do not", () => {
 	const extra = mkdtempSync(join(homedir(), ".zk-roots-")); // outside /tmp, so it is a root of its own
 	assert.ok(scratchRoots({ TMPDIR: extra }).includes(realpathSync(extra)));
 	assert.ok(scratchDeleteAllowed(`rm -rf ${extra}/x`, { TMPDIR: extra }));
 	assert.ok(!scratchDeleteAllowed(`rm -rf ${extra}`, { TMPDIR: extra }));
 	assert.ok(!scratchDeleteAllowed(`rm -rf ${extra}/`, { TMPDIR: extra }));
+	assert.ok(!scratchRoots({ XDG_RUNTIME_DIR: extra }).includes(realpathSync(extra)), "XDG_RUNTIME_DIR holds live sockets");
 	rmdirSync(extra);
 	for (const bad of ["/", homedir(), "relative/dir", "/home", ""]) {
 		assert.deepEqual(scratchRoots({ TMPDIR: bad, XDG_RUNTIME_DIR: bad }).sort(), scratchRoots(env).sort(), `ignored: ${bad}`);
 	}
+});
+
+test("tier 0 keeps system entries at the top of a scratch root asking", () => {
+	for (const cmd of ["rm -rf /tmp/.X11-unix", "rm -rf /tmp/.ICE-unix/x", "rm -rf /tmp/systemd-private-abc", "rm -rf /tmp/tmux-1000", "rm -rf /tmp/ssh-XYZ/agent.1"]) {
+		assert.ok(!scratchDeleteAllowed(cmd, env), cmd);
+	}
+	assert.ok(scratchDeleteAllowed("rm -rf /tmp/build/.cache", env), "dot dirs deeper down are fine");
 });
 
 test("the never-auto list is detected and kept from the judge", () => {

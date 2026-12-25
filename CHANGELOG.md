@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `risky-ops-guard` tier 0: `rm -r`/`rm -rf` on literal absolute paths strictly inside `/tmp`, `/var/tmp`, `$TMPDIR` or `$XDG_RUNTIME_DIR` (after `realpath`) no longer prompts, and shows a one-line notice. Scratch roots, `..`, variables, globs, `~`, relative paths, escaping symlinks, `sudo`/`xargs` and mixed lines still prompt. Never auto-allowed: `mkfs`, `dd of=/dev/*`, `shred`, `chmod 777`/`666`, `truncate -s 0`.
+- `risky-ops-guard` tier 0: `rm -r`/`rm -rf` on literal absolute paths strictly inside `/tmp`, `/var/tmp` or `$TMPDIR` (not `$XDG_RUNTIME_DIR`: live sockets; not top-level system entries like `.X11-unix`, `systemd-private-*`, `tmux-*`, `ssh-*`) (after `realpath`) no longer prompts, and shows a one-line notice. Scratch roots, `..`, variables, globs, `~`, relative paths, escaping symlinks, `sudo`/`xargs` and mixed lines still prompt. Never auto-allowed: `mkfs`, `dd of=/dev/*`, `shred`, `chmod 777`/`666`, `truncate -s 0`.
 - `risky-ops-guard` tier 2: opt-in local-model judge (`ZANSHIN_GUARD_JUDGE=local`, llama-server on `127.0.0.1:8080`, 4 s timeout). Can only turn a prompt into an allow; failures prompt. Decisions go to `~/.local/state/zanshin/guard-ledger.jsonl`. `scripts/guard-judge-cases.jsonl` and `npm run guards:judge-eval` measure it.
 - Guard dialogs report the pane to herdr as blocked while open and working after (`HERDR_ENV=1` and `HERDR_PANE_ID` only; silent otherwise). Default is pi's `herdr:blocked` event; `ZANSHIN_HERDR_REPORT=cli|off` selects `herdr pane report-agent` or nothing.
 

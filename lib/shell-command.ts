@@ -573,12 +573,15 @@ export function judgeExcluded(line: string): boolean {
 }
 
 /**
- * Scratch roots for tier 0, the single list. `TMPDIR` and `XDG_RUNTIME_DIR`
- * are added when set to an absolute path that is not `/` and does not contain
- * the home directory.
+ * Scratch roots for tier 0, the single list. `TMPDIR` is added when set to an
+ * absolute path that is not `/` and does not contain the home directory.
+ * `XDG_RUNTIME_DIR` is deliberately not a root: it holds the session's live
+ * sockets (D-Bus, Wayland, PipeWire, gpg-agent, podman).
  */
 export const SCRATCH_ROOTS = ["/tmp", "/var/tmp"] as const;
-export const SCRATCH_ROOT_ENV = ["TMPDIR", "XDG_RUNTIME_DIR"] as const;
+export const SCRATCH_ROOT_ENV = ["TMPDIR"] as const;
+/** Top-level entries in a scratch root that belong to the desktop or system, not to a task: dot dirs (.X11-unix, .ICE-unix) and per-service private dirs. */
+const SYSTEM_SCRATCH_ENTRY = /^(?:\.|systemd-private-|tmux-|ssh-|pulse-|krb5cc)/;
 
 function realpathOrNull(p: string): string | null {
 	try {
@@ -637,7 +640,9 @@ function rmTargets(args: Argv): string[] | null {
  * every target
  *   - is a literal absolute path (no $VAR, substitution, glob, ~, brace, `..`),
  *   - after realpath (a missing target is judged by its nearest existing
- *     parent) lies strictly inside a scratch root, never the root itself.
+ *     parent) lies strictly inside a scratch root, never the root itself,
+ *     and not in a system entry at its top (.X11-unix, systemd-private-*,
+ *     tmux-*, ssh-*).
  * Not for lines with sudo/doas/su/xargs/parallel, with ln/mv/mount, or that
  * the parser was unsure about. Nothing else is touched: every other risky
  * operation, including never-auto ones, keeps prompting.
@@ -657,7 +662,10 @@ export function scratchDeleteAllowed(line: string, env: NodeJS.ProcessEnv = proc
 		return targets.every((t) => {
 			if (!t.startsWith("/") || NOT_LITERAL.test(t) || t.split("/").includes("..")) return false;
 			const real = realish(t);
-			return real !== null && roots.some((root) => real.startsWith(root + sep));
+			return (
+				real !== null &&
+				roots.some((root) => real.startsWith(root + sep) && !SYSTEM_SCRATCH_ENTRY.test(real.slice(root.length + 1)))
+			);
 		});
 	});
 }
