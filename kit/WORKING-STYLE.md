@@ -85,7 +85,7 @@ Without an argument it targets the current approach or most recent decision.
 
 #### How it works
 
-1. Generate 3–5 arguments *against* the target
+1. Generate 3–7 arguments *against* the target
 2. **Steel-man each:** present the strongest version of the objection — the version that would actually change course
 3. **Structure each:**
 

@@ -84,7 +84,7 @@ Registered by `extensions/zanshin.ts`. Not required for Codex or Cursor.
 
 | Command | What it does |
 |---------|-------------|
-| `/spar [target]` | Steel-man adversarial review — 3–5 arguments against the current approach or named target, each with type, strength, and why it matters |
+| `/spar [target]` | Steel-man adversarial review — 3–7 arguments against the current approach or named target, each with type, strength, and why it matters |
 | `/shoshin [target]` | Surface assumptions collaboratively — read `skills/shoshin/SKILL.md`, ask sharp questions before building |
 | `/kaeshi [goal]` | Inversion — what guarantees failure? Read `skills/kaeshi/SKILL.md` |
 | `/yomi [action]` | Second-order — and then what? Read `skills/yomi/SKILL.md` |

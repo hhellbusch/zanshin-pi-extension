@@ -6,7 +6,7 @@
  * Core (Codex / Cursor / any skills host): skill frontmatter, kit links,
  * plugin manifests, README skill index.
  *
- * Pi adapter (subset): L0, registerCommand, and the Pi command tables match
+ * Pi adapter (subset): registerCommand and the Pi command tables match
  * each other. A skill with no Pi command is legal. push/pop/stack are Pi-only.
  *
  * Not an LLM eval — see kit/evals/README.md.
@@ -83,16 +83,6 @@ function registeredCommands(src) {
   return names;
 }
 
-function l0Commands(src) {
-  const line = src.match(/\*\*Commands:\*\*[^\n]+/);
-  const text = line ? line[0] : "";
-  const names = [];
-  const re = /\\?`\/([a-z][a-z0-9-]*)/g;
-  let m;
-  while ((m = re.exec(text))) names.push(m[1]);
-  return names;
-}
-
 function slashList(md) {
   const line = md.split("\n").find((l) => l.includes("| Slash commands |"));
   if (!line) return [];
@@ -153,13 +143,11 @@ function setEq(a, b, labelA, labelB) {
 const skills = skillDirs();
 const ext = read("extensions/zanshin.ts");
 const registered = registeredCommands(ext);
-const l0 = l0Commands(ext);
 const ws = slashList(read("kit/WORKING-STYLE.md"));
 const readmeCmds = readmeCommandTable(read("README.md"));
 const readmeSkills = readmeSkillTable(read("README.md"));
 
 if (registered.length === 0) fail("no pi.registerCommand(...) found in extensions/zanshin.ts");
-if (l0.length === 0) fail("could not parse L0 **Commands:** list in extensions/zanshin.ts");
 
 for (const skill of skills) {
   const md = read(`skills/${skill}/SKILL.md`);
@@ -179,7 +167,6 @@ for (const cmd of registered) {
 
 setEq(skills, readmeSkills, "skills/", "README Skills table");
 
-setEq(registered, l0, "Pi registerCommand", "Pi L0 Commands");
 setEq(registered, ws, "Pi registerCommand", "WORKING-STYLE slash-commands row");
 setEq(registered, readmeCmds, "Pi registerCommand", "README Pi command table");
 
@@ -217,6 +204,31 @@ if (new Set(versions.values()).size > 1) {
   fail(`manifest versions differ: ${[...versions].map(([f, v]) => `${f}=${v}`).join(", ")}`);
 }
 
+// Skill descriptions are always-on context in Claude Code and Codex. Hold the line:
+// lower these numbers when descriptions get shorter; never raise them without an eval.
+const DESC_MAX = 300;
+const DESC_TOTAL_MAX = 2600;
+let descTotal = 0;
+for (const skill of skills) {
+  const fm = (read(`skills/${skill}/SKILL.md`).match(/^---\r?\n([\s\S]*?)\r?\n---/) || [])[1] || "";
+  const m = fm.match(/^description:\s*(?:>-?\s*\n)?([\s\S]*?)(?=^[\w-]+:|$(?![\s\S]))/m);
+  const text = m ? m[1].replace(/\s+/g, " ").trim() : "";
+  descTotal += text.length;
+  if (text.length > DESC_MAX) fail(`skills/${skill}: description is ${text.length} chars (max ${DESC_MAX})`);
+}
+if (descTotal > DESC_TOTAL_MAX) fail(`skill descriptions total ${descTotal} chars (max ${DESC_TOTAL_MAX})`);
+
+// Every kit doc must be reachable from somewhere, or it is dead weight.
+const reachable = [
+  ...skills.map((s) => read(`skills/${s}/SKILL.md`)),
+  read("README.md"),
+  read("kit/README.md"),
+  read("extensions/zanshin.ts"),
+].join("\n");
+for (const f of readdirSync(join(root, "kit")).filter((f) => f.endsWith(".md") && f !== "README.md")) {
+  if (!reachable.includes(f)) fail(`kit/${f}: not referenced from skills/, README.md, kit/README.md, or zanshin.ts`);
+}
+
 const kitIndex = read("kit/README.md");
 if (/Plan:\s*Rails/.test(kitIndex)) {
   fail("kit/README.md still calls DESIGN-PHILOSOPHY a plan");
@@ -228,7 +240,7 @@ console.log("Kit surface");
 console.log(`  skills:          ${skills.join(", ")}`);
 console.log(`  no Pi command:   ${skillsWithoutPi.join(", ") || "(none)"}`);
 console.log(`  Pi commands:     ${registered.join(", ")}`);
-console.log(`  L0:              ${l0.join(", ")}`);
+console.log(`  descriptions:    ${descTotal} / ${DESC_TOTAL_MAX} chars`);
 console.log(`  PI_ONLY:         ${[...PI_ONLY].join(", ")}`);
 
 if (errors.length) {

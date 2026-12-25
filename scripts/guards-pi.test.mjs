@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -171,8 +171,10 @@ test("zanshin adds a prompt section instead of replacing the system prompt", asy
 		prompt: "hi",
 	};
 	assert.equal(await handlers.zanshin.before_agent_start(event, fakeCtx("/tmp").ctx), undefined);
-	assert.match(event.systemPromptOptions.sections.zanshin, /^## Zanshin/);
-	assert.match(event.systemPromptOptions.sections.zanshin, /\/spar \[target\]/);
+	const section = event.systemPromptOptions.sections.zanshin;
+	const l0 = readFileSync(new URL("../kit/L0.md", import.meta.url), "utf8").trim();
+	assert.ok(section.startsWith(l0), "section is kit/L0.md, the same text Claude Code and Codex get");
+	assert.match(section, /kit\/`$/);
 });
 
 test("skill commands point at the skill file and queue safely", async () => {
