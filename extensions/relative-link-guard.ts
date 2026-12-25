@@ -23,7 +23,9 @@
  *   [text](mailto:foo@example.com)   <- email
  *
  * Scope:
- *   - Only staged content is checked (git diff --cached)
+ *   - Only staged content is checked (git diff --cached), in the repo each
+ *     `git commit` runs in. Files staged by the same command
+ *     (`git add -A && git commit`) are not staged yet when this runs.
  *   - Only new lines (diff + prefix) are scanned -- pre-existing broken
  *     links in unmodified sections are not re-checked
  *   - Only .md files are scanned
@@ -43,8 +45,7 @@ import { existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { askGuard, blockReason } from "../lib/guard-ui.js";
-
-const GIT_COMMIT_RE = /\bgit\s+commit\b/;
+import { gitCommitDirs } from "../lib/shell-command.js";
 
 /**
  * Matches markdown links: [text](target) or [text](target#fragment).
@@ -138,6 +139,7 @@ function extractNewRelativeLinks(
 }
 
 interface LinkCheckResult {
+	repoRoot: string;
 	file: string;
 	rawLink: string;
 	resolvedPath: string;
@@ -149,13 +151,13 @@ interface LinkCheckResult {
  * and check whether the target exists in the working tree.
  */
 function checkLinks(
-	repoRoot: string,
-	links: Array<{ file: string; rawLink: string }>,
+	links: Array<{ repoRoot: string; file: string; rawLink: string }>,
 ): LinkCheckResult[] {
-	return links.map(({ file, rawLink }) => {
+	return links.map(({ repoRoot, file, rawLink }) => {
 		const fileDir = dirname(resolve(repoRoot, file));
 		const resolvedPath = resolve(fileDir, rawLink);
 		return {
+			repoRoot,
 			file,
 			rawLink,
 			resolvedPath,
@@ -168,38 +170,36 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		if (!isToolCallEventType("bash", event)) return;
 
-		const command = event.input.command ?? "";
-		if (!GIT_COMMIT_RE.test(command)) return;
+		// Links resolve against the repo root on disk, so check each repo apart.
+		const links: Array<{ repoRoot: string; file: string; rawLink: string }> = [];
+		for (const cwd of gitCommitDirs(event.input.command ?? "", ctx.cwd)) {
+			const { stdout: rootRaw, code: rootCode } = await pi.exec(
+				"git",
+				["rev-parse", "--show-toplevel"],
+				{ cwd },
+			);
+			if (rootCode !== 0 || !rootRaw.trim()) continue;
+			const repoRoot = rootRaw.trim();
 
-		// - Get repo root -
-		const { stdout: rootRaw, code: rootCode } = await pi.exec("git", [
-			"rev-parse",
-			"--show-toplevel",
-		]);
-		if (rootCode !== 0 || !rootRaw.trim()) return;
-		const repoRoot = rootRaw.trim();
-
-		// - Get staged markdown diff -
-		const { stdout: diff } = await pi.exec("bash", [
-			"-c",
-			"git diff --cached --unified=0 -- '*.md' || true",
-		]);
-		if (!diff) return;
-
-		// - Extract and check relative links -
-		const links = extractNewRelativeLinks(diff);
+			const { stdout: diff } = await pi.exec(
+				"git",
+				["diff", "--cached", "--unified=0", "--", ":(top)*.md"],
+				{ cwd: repoRoot },
+			);
+			for (const link of extractNewRelativeLinks(diff)) links.push({ repoRoot, ...link });
+		}
 		if (links.length === 0) return;
 
 		// Deduplicate by file+link (same link added in multiple hunks)
 		const seen = new Set<string>();
-		const uniqueLinks = links.filter(({ file, rawLink }) => {
-			const key = `${file}::${rawLink}`;
+		const uniqueLinks = links.filter(({ repoRoot, file, rawLink }) => {
+			const key = `${repoRoot}::${file}::${rawLink}`;
 			if (seen.has(key)) return false;
 			seen.add(key);
 			return true;
 		});
 
-		const results = checkLinks(repoRoot, uniqueLinks);
+		const results = checkLinks(uniqueLinks);
 		const broken = results.filter((r) => !r.exists);
 		const ok = results.filter((r) => r.exists);
 
@@ -222,8 +222,8 @@ export default function (pi: ExtensionAPI) {
 		for (const r of broken) {
 			// Show both the raw link (as written) and the resolved path (what was checked)
 			// so the author can see both what was written and where it looked
-			const relResolved = r.resolvedPath.startsWith(repoRoot)
-				? r.resolvedPath.slice(repoRoot.length + 1)
+			const relResolved = r.resolvedPath.startsWith(r.repoRoot)
+				? r.resolvedPath.slice(r.repoRoot.length + 1)
 				: r.resolvedPath;
 			lines.push(
 				`  \u274c  [${r.file}] -> ${r.rawLink}\n       resolved: ${relResolved}`,

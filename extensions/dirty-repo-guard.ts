@@ -25,7 +25,7 @@ async function checkDirtyRepo(
 	action: string,
 ): Promise<{ cancel: boolean } | undefined> {
 	// Check for uncommitted changes
-	const { stdout, code } = await pi.exec("git", ["status", "--porcelain"]);
+	const { stdout, code } = await pi.exec("git", ["status", "--porcelain"], { cwd: ctx.cwd });
 
 	if (code !== 0) {
 		// Not a git repo, allow the action
@@ -54,14 +54,16 @@ async function checkDirtyRepo(
 		],
 	);
 
-	if (choice === "No, commit first") {
+	// Escape (undefined) cancels too: a gate should fail closed.
+	if (choice === undefined || choice === "No, commit first") {
 		return { cancel: true };
 	}
 
 	if (choice === "No, stash first") {
-		const { stdout: stashStdout, code: stashCode } = await pi.exec(
+		const { code: stashCode } = await pi.exec(
 			"git",
 			["stash", "push", "-m", "dirty-repo-guard"],
+			{ cwd: ctx.cwd },
 		);
 		if (stashCode === 0) {
 			ctx.ui.notify(`Stashed ${changedFiles} file(s). Proceeding with ${action}.`, "info");
@@ -71,7 +73,7 @@ async function checkDirtyRepo(
 		return { cancel: true };
 	}
 
-	//// "Yes, proceed anyway" -- allow the action
+	// "Yes, proceed anyway" -- allow the action
 	return;
 }
 

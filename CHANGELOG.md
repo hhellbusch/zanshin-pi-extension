@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `url-commit-guard` no longer builds `bash -c` strings from staged file names and URLs. `$(...)` in a staged file name ran on commit. `git` and `curl` now get argument arrays.
+
+### Fixed
+
+- `git-force-push-guard` matched none of `--force`, `-f`, `--force-with-lease`, and did match `git push origin my-f`.
+- Guards parse bash commands (`lib/shell-command.ts`) instead of matching raw text: no prompts for commit messages, grep patterns, heredoc bodies, or `git rm -r --cached`; `sudo`, `xargs`, `find -exec`, and `bash -c` forms are caught.
+- `process-guard` titles name the command, not a regex; plain `kill PID`, `-15`, `-TERM` now ask; `kill $!`, job specs, and `kill -0` pass as documented.
+- `pi-uninstall-guard` blocks `pi remove` and `pi uninstall` anywhere in a command line.
+- "Proceed — add context" sends its note with `deliverAs: "steer"`; Pi rejected it mid-run.
+- Commit guards scan the repo the commit runs in (`git -C`, `cd`), and markdown outside the current subdirectory.
+- `dirty-repo-guard`: Escape cancels instead of proceeding.
+- `secrets-guard` catches `sk-proj-`, `sk-ant-`, and 22-character LiteLLM keys.
+
+### Changed
+
+- Pi 1.11.0 only. The L0 prompt is a `zanshin` system prompt section rather than a whole-prompt replacement, so the cached prefix survives turns.
+- Skill slash commands come from one table and point at `skills/<name>/SKILL.md`; the inline `/spar` prompt (which said 3--5 arguments) is gone.
+- `npm run check` verifies the pinned Pi before `tsc`; `npm run link-pi` links the managed install offline. The validator loads extensions through Pi's own loader.
+
+### Removed
+
+- The `/brief` reminder (no `brief` skill ships here), `resumeDrift`, and the unused `tests/ascii-verify.ts`.
+
 ## [0.3.1] - 2026-10-29
 
 ### Changed

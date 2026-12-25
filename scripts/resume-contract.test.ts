@@ -18,7 +18,6 @@ import {
 	resolveCheckpointArg,
 	resolvePlanningProject,
 	resolveShoshinArg,
-	resumeDrift,
 } from "../lib/planning-project.ts";
 
 function brief(root: string, project: string, mtimeSec: number) {
@@ -185,13 +184,4 @@ test("detached HEAD keeps hash and subject in their fields", () => {
 	const onBranch = parseGitResume("feature/auth\0def5678\0save state");
 	assert.equal(onBranch.branch, "feature/auth");
 	assert.equal(onBranch.hash, "def5678");
-});
-
-test("later shoshin compares recorded fields and reports drift before mutate", () => {
-	const recorded = { branch: "feature/old", hash: "abc1234" };
-	const now = { branch: "feature/new", hash: "def5678" };
-	const drift = resumeDrift(recorded, now);
-	assert.deepEqual(drift, ["branch", "hash"]);
-	const proceed = drift.length === 0;
-	assert.equal(proceed, false);
 });

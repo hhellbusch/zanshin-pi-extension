@@ -1,50 +1,30 @@
 /**
  * process-guard.ts
  *
- * Intercepts bash tool calls that contain process-termination commands and
- * requires explicit user confirmation before proceeding.
+ * Intercepts bash tool calls that terminate processes and requires explicit
+ * user confirmation before proceeding. Exists because a broad `pkill` once
+ * killed live sessions.
  *
- * Covered: pkill, killall, kill -9, kill -SIGKILL, kill -SIGTERM targeting
- * external PIDs, fuser -k, and kill-pipelines built on lsof.
+ * Covered: pkill, killall, fuser -k, and kill with any signal (plain
+ * `kill PID`, -9, -15, -TERM, -s KILL, ...), including kills fed by
+ * `xargs` or nested in `bash -c` / $(...).
  *
- * Exception: commands that kill a PID or process the agent explicitly started
- * in the same turn are allowed through without confirmation -- but detecting
- * that reliably is hard, so the guard asks unless the command is clearly
- * scoped (e.g. `kill $!` after a backgrounded subshell).
+ * Allowed without asking: `kill $!` and job specs (`kill %1`), which can only
+ * name processes the agent's own shell started; `kill -0` (liveness probe);
+ * `kill -l`. Matching is on parsed commands, so a commit message or grep
+ * pattern that mentions pkill does not trigger the guard.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { askGuard, blockReason } from "../lib/guard-ui.js";
-
-/** Patterns that indicate a process-termination command. */
-const KILL_PATTERNS: RegExp[] = [
-	/\bpkill\b/,
-	/\bkillall\b/,
-	/\bkill\s+-(?:9|SIGKILL|SIGTERM|SIGHUP|s\s+SIGKILL|s\s+SIGTERM)\b/,
-	/\bfuser\s+.*-k\b/,
-	// lsof piped into kill (e.g. `lsof -ti:3000 | xargs kill`)
-	/\blsof\b.*\|\s*xargs\s+kill\b/,
-];
-
-/**
- * Returns the matching pattern description if the command contains a
- * process-termination directive, otherwise null.
- */
-function detectKillCommand(command: string): string | null {
-	for (const pattern of KILL_PATTERNS) {
-		if (pattern.test(command)) {
-			return pattern.source;
-		}
-	}
-	return null;
-}
+import { detectKill } from "../lib/shell-command.js";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		if (!isToolCallEventType("bash", event)) return;
 
 		const command = event.input.command ?? "";
-		const match = detectKillCommand(command);
+		const match = detectKill(command);
 		if (!match) return;
 
 		const preview =
@@ -58,7 +38,7 @@ export default function (pi: ExtensionAPI) {
 		if (!result.proceed) {
 			return {
 				block: true,
-				reason: blockReason("process-guard", "user declined", result.feedback),
+				reason: blockReason("process-guard", `user declined (${match})`, result.feedback),
 			};
 		}
 	});

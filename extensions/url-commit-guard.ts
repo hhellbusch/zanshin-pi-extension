@@ -20,7 +20,9 @@
  *                        unverifiable, not broken
  *
  * Scope:
- *   - Only staged content is checked (git diff --cached)
+ *   - Only staged content is checked (git diff --cached), in the directory
+ *     each `git commit` runs in. Files staged by the same command
+ *     (`git add -A && git commit`) are not staged yet when this runs.
  *   - Only new lines (diff + prefix) are scanned -- unchanged URLs in
  *     modified files are not re-checked
  *   - Only .md files are scanned
@@ -29,9 +31,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { askGuard, blockReason } from "../lib/guard-ui.js";
-
-/** Matches any bash command that includes `git commit`. */
-const GIT_COMMIT_RE = /\bgit\s+commit\b/;
+import { gitCommitDirs } from "../lib/shell-command.js";
 
 /** Loose URL pattern -- we trim trailing punctuation after matching. */
 const URL_RE = /https?:\/\/[^\s\)\>\"\'\`\]\[]+/g;
@@ -45,28 +45,16 @@ function cleanUrl(raw: string): string {
 }
 
 /**
- * Get the unified diff of staged .md files.
- * Returns empty string if no markdown files are staged.
+ * Unified diff of staged .md files anywhere in the repo containing `cwd`.
+ * No shell: file names and URLs come from staged content the model wrote.
  */
-async function getStagedMarkdownDiff(pi: ExtensionAPI): Promise<string> {
-	const { stdout: names, code } = await pi.exec("bash", [
-		"-c",
-		"git diff --cached --name-only | grep '\\.md$' || true",
-	]);
-
-	if (code !== 0 || !names.trim()) return "";
-
-	const files = names.trim().split("\n").filter(Boolean);
-	const fileArgs = files
-		.map((f) => `"${f.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
-		.join(" ");
-
-	const { stdout: diff } = await pi.exec("bash", [
-		"-c",
-		`git diff --cached --unified=0 -- ${fileArgs}`,
-	]);
-
-	return diff ?? "";
+async function getStagedMarkdownDiff(pi: ExtensionAPI, cwd: string): Promise<string> {
+	const { stdout, code } = await pi.exec(
+		"git",
+		["diff", "--cached", "--unified=0", "--", ":(top)*.md"],
+		{ cwd },
+	);
+	return code === 0 ? stdout : "";
 }
 
 /**
@@ -102,12 +90,15 @@ type UrlResult =
  * Follows redirects. 8 second timeout.
  * Runs through the system proxy (https_proxy env var) automatically.
  */
-async function checkUrl(pi: ExtensionAPI, url: string): Promise<UrlResult> {
-	const escaped = url.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+async function checkUrl(
+	pi: ExtensionAPI,
+	url: string,
+	signal?: AbortSignal,
+): Promise<UrlResult> {
 	const { stdout, code } = await pi.exec(
-		"bash",
-		["-c", `curl -s -L --max-time 8 -o /dev/null -w "%{http_code}" "${escaped}"`],
-		{ timeout: 12000 },
+		"curl",
+		["-s", "-L", "--globoff", "--proto", "=http,https", "--max-time", "8", "-o", "/dev/null", "-w", "%{http_code}", url],
+		{ timeout: 12000, signal },
 	);
 
 	if (code !== 0) {
@@ -140,12 +131,12 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		if (!isToolCallEventType("bash", event)) return;
 
-		const command = event.input.command ?? "";
-		if (!GIT_COMMIT_RE.test(command)) return;
-
 		// - Gather staged markdown diff -
-		const diff = await getStagedMarkdownDiff(pi);
-		if (!diff) return;
+		const dirs = gitCommitDirs(event.input.command ?? "", ctx.cwd);
+		if (dirs.length === 0) return;
+		const diffs = await Promise.all(dirs.map((cwd) => getStagedMarkdownDiff(pi, cwd)));
+		const diff = diffs.join("\n");
+		if (!diff.trim()) return;
 
 		const urls = extractNewUrls(diff);
 		if (urls.length === 0) return;
@@ -157,7 +148,7 @@ export default function (pi: ExtensionAPI) {
 
 		// - Check all URLs in parallel -
 		const checks = await Promise.all(
-			urls.map(async (url) => ({ url, result: await checkUrl(pi, url) })),
+			urls.map(async (url) => ({ url, result: await checkUrl(pi, url, ctx.signal) })),
 		);
 
 		const ok = checks.filter((c) => c.result.status === "ok");
