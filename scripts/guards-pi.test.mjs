@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -16,6 +16,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const piDir = process.env.PI_MODULE ?? join(root, "node_modules", "@earendil-works", "pi-coding-agent");
 const pi = await import(pathToFileURL(join(piDir, "dist", "index.js")).href);
 
+// The guards read ZANSHIN_GUARD_* (judge on/off, endpoint, ledger) at call time; an
+// exported value in the caller's shell must not change what these tests mean.
+for (const name of Object.keys(process.env)) if (name.startsWith("ZANSHIN_GUARD_")) delete process.env[name];
+
 const sent = [];
 const handlers = {};
 const commands = {};
@@ -24,6 +28,7 @@ before(async () => {
 	const files = [
 		"git-force-push-guard.ts",
 		"process-guard.ts",
+		"risky-ops-guard.ts",
 		"pi-uninstall-guard.ts",
 		"secrets-guard.ts",
 		"url-commit-guard.ts",
@@ -91,6 +96,73 @@ test("process guard titles name the command, not a regex", async () => {
 	await handlers["process-guard"].tool_call(bash("kill -15 4242"), ctx);
 	assert.equal(calls.select[0].title.split("\n")[0], "process-guard: kill -15 4242");
 	assert.equal(await handlers["process-guard"].tool_call(bash('git commit -m "drop pkill"'), ctx), undefined);
+});
+
+test("risky ops: scratch deletes pass with a notice, everything else still asks", async () => {
+	const guard = handlers["risky-ops-guard"].tool_call;
+	const { ctx, calls } = fakeCtx("/tmp");
+	assert.equal(await guard(bash("rm -rf /tmp/zk-scratch-x"), ctx), undefined);
+	assert.equal(calls.select.length, 0);
+	assert.match(calls.notify[0], /allowed rm -rf .* inside scratch space/);
+	for (const cmd of ["rm -rf /tmp", "rm -rf ./build", "rm -rf $DIR", "sudo rm -rf /tmp/x", "shred -u key"]) {
+		const blocked = await guard(bash(cmd), ctx);
+		assert.equal(blocked.block, true, cmd);
+	}
+	assert.equal(calls.select.length, 5);
+	assert.equal(await guard(bash("rm file.txt"), ctx), undefined);
+});
+
+test("risky ops: the judge only turns a prompt into an allow, never on the never-auto list or past the backstop", async () => {
+	const verdicts = [];
+	const judge = createServer((req, res) => {
+		let body = "";
+		req.on("data", (c) => (body += c));
+		req.on("end", () => {
+			verdicts.push(JSON.parse(body).messages.at(-1).content);
+			res.setHeader("content-type", "application/json");
+			res.end(JSON.stringify({ choices: [{ message: { content: '{"verdict":"allow","reason":"build output"}' } }] }));
+		});
+	});
+	await new Promise((r) => judge.listen(0, "127.0.0.1", r));
+	const ledger = join(mkdtempSync(join(tmpdir(), "zk-ledger-")), "ledger.jsonl");
+	const keep = { ...process.env };
+	Object.assign(process.env, {
+		ZANSHIN_GUARD_JUDGE_URL: `http://127.0.0.1:${judge.address().port}/v1/chat/completions`,
+		ZANSHIN_GUARD_LEDGER: ledger,
+	});
+	const guard = handlers["risky-ops-guard"].tool_call;
+	try {
+		const cwd = mkdtempSync("/tmp/zk-judge-app-");
+		const { ctx, calls } = fakeCtx(cwd);
+		// off by default: the same command prompts and the model is never called
+		assert.equal((await guard(bash("rm -rf ./dist"), ctx)).block, true);
+		assert.equal(verdicts.length, 0);
+
+		process.env.ZANSHIN_GUARD_JUDGE = "local";
+		assert.equal(await guard(bash("rm -rf ./dist"), ctx), undefined);
+		assert.equal(verdicts.length, 1);
+		assert.match(calls.notify.at(-1), /judge allowed rm -rf/);
+		for (const cmd of ["shred -u key", "chmod -R 777 .", "mkfs.ext4 /dev/sdb", "sudo rm -rf ./dist", "truncate -s 0 log"]) {
+			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
+		}
+		assert.equal(verdicts.length, 1, "the judge was never asked about excluded commands");
+		// escalation, wrappers and quoting never match the plain-rm form
+		for (const cmd of ["'s'udo rm -rf ./dist", "s\\udo rm -rf ./dist", '"sudo" rm -rf /tmp/zk-x', "echo /home | x'a'rgs rm -rf /tmp/zk-x"]) {
+			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
+		}
+		// the stub judge says allow to everything; the backstop still prompts
+		for (const cmd of ["rm -rf .git", "rm -rf ..", "rm -rf /etc/x", "rm -rf $HOME/x", "rm -rf ~/x", "rm -rf ./dist/../..", "rm -rf ."]) {
+			assert.equal((await guard(bash(cmd), ctx)).block, true, cmd);
+		}
+		assert.equal(verdicts.length, 1, "nothing past the backstop reached the judge");
+		assert.match(verdicts[0], /UNTRUSTED DATA/);
+		const [entry] = readFileSync(ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+		assert.equal(entry.verdict, "allow");
+		assert.equal(entry.command, "rm -rf ./dist");
+	} finally {
+		judge.close();
+		for (const k of ["ZANSHIN_GUARD_JUDGE", "ZANSHIN_GUARD_JUDGE_URL", "ZANSHIN_GUARD_LEDGER"]) delete process.env[k];
+	}
 });
 
 test("proceed with context steers the note in while the agent streams", async () => {

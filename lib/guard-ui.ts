@@ -22,7 +22,19 @@
  *
  * This turns guard interruptions into a two-way communication channel
  * rather than a dead-end yes/no gate.
+ *
+ * Waiting is made visible to herdr (the terminal manager): while a dialog is
+ * open the pane is reported as blocked, then as working again. Only when
+ * HERDR_ENV=1 and HERDR_PANE_ID are set; silent when herdr is absent.
+ * ZANSHIN_HERDR_REPORT picks how:
+ *   event (default)  pi.events "herdr:blocked" {active, label}: the channel
+ *                    herdr's own pi integration (herdr-agent-state.ts)
+ *                    listens on, so state and seq stay with one reporter.
+ *   cli              `herdr pane report-agent --source zanshin:guard ...`,
+ *                    for setups without that integration.
+ *   off              report nothing.
  */
+import { execFile } from "node:child_process";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -53,6 +65,55 @@ export interface AskGuardOptions {
 	 * question is whether to commit at all, not about side effects).
 	 */
 	enableYesAnd?: boolean;
+}
+
+// -- herdr -----------------------------------------------------------------------
+
+let herdrSeq = Date.now() * 1000;
+let herdrChain: Promise<void> = Promise.resolve();
+
+/** Run `herdr` with `args`, failing silently (missing binary, server down, timeout). */
+function herdr(args: string[]): Promise<void> {
+	return new Promise((resolve) => {
+		try {
+			execFile("herdr", args, { timeout: 2000 }, () => resolve());
+		} catch {
+			resolve();
+		}
+	});
+}
+
+/**
+ * Tell herdr this pane is waiting on a human (`active`) or has resumed.
+ * Never throws and never delays the dialog; CLI reports run in order.
+ */
+export function reportHerdrBlocked(
+	pi: ExtensionAPI,
+	active: boolean,
+	label: string,
+	env: NodeJS.ProcessEnv = process.env,
+): void {
+	const pane = env.HERDR_PANE_ID;
+	if (env.HERDR_ENV !== "1" || !pane) return;
+	const mode = env.ZANSHIN_HERDR_REPORT || "event";
+	try {
+		if (mode === "event") {
+			pi.events?.emit("herdr:blocked", { active, label });
+		} else if (mode === "cli") {
+			const args = [
+				"pane", "report-agent", "--source", "zanshin:guard", "--agent", "pi",
+				"--state", active ? "blocked" : "working", "--seq", String(++herdrSeq),
+				...(active ? ["--message", label] : []), pane,
+			];
+			// Reports are serialized and `--seq` only grows, but with two dialogs
+			// close together (several guards on one tool call) the order herdr sees
+			// can differ from dialog reality (working for the first after blocked
+			// for the second). Visibility is best effort; the next report corrects it.
+			herdrChain = herdrChain.then(() => herdr(args));
+		}
+	} catch {
+		// Visibility is best effort.
+	}
 }
 
 const PROCEED = "Proceed";
@@ -87,6 +148,21 @@ export async function askGuard(
 		return { proceed: nonInteractiveDefault === "allow" };
 	}
 
+	reportHerdrBlocked(pi, true, title.split("\n")[0]);
+	try {
+		return await dialog(pi, ctx, title, body, enableYesAnd);
+	} finally {
+		reportHerdrBlocked(pi, false, title.split("\n")[0]);
+	}
+}
+
+async function dialog(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	title: string,
+	body: string,
+	enableYesAnd: boolean,
+): Promise<GuardDecision> {
 	const options = enableYesAnd
 		? [PROCEED, PROCEED_WITH_CONTEXT, CANCEL, CANCEL_WITH_REASON]
 		: [PROCEED, CANCEL, CANCEL_WITH_REASON];

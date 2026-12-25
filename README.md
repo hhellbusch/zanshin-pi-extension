@@ -122,7 +122,7 @@ Nine guard extensions run automatically — no command needed. They intercept to
 |-----------|----------|------|----------------|
 | `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
-| `risky-ops-guard` | `bash` tool call | Confirm | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
+| `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
 | `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`) |
 | `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec`; main, master, develop, release labelled protected |
 | `pi-uninstall-guard` | `bash` tool call | **Hard block** | `pi remove` / `pi uninstall` anywhere in the command |
@@ -175,6 +175,15 @@ Fires on `bash` commands that run destructive filesystem operations. Prompts for
 - `truncate -s 0` (zero out a file)
 
 Single-file `rm <file>` is intentionally not covered — low blast radius.
+
+A flagged command goes through tiers, first match wins:
+
+Auto-allow only for a single plain `rm` of literal paths. Both allows read the raw command line, not the shell parser, so a quoting or wrapper edge case the parser gets wrong cannot turn a prompt into an allow. The parser still decides whether to ask, never whether to allow.
+
+0. **Scratch allow, no prompt.** The whole line (trimmed) must be one `rm` with known flags (`-r -R -f -v -d`, `--recursive`, `--force`, `--verbose`, `--dir`, `--one-file-system`, `--preserve-root`), an optional `--`, and absolute paths of only `A-Za-z0-9._@+/-` with no `..`. Every path must then lie strictly inside `/tmp`, `/var/tmp` or `$TMPDIR` after `realpath` (not `$XDG_RUNTIME_DIR`: live sockets; not a `$TMPDIR` inside the home directory; not a scratch root itself; not top-level system entries like `.X11-unix`, `systemd-private-*`, `tmux-*`, `ssh-*`; symlinks out of scratch still prompt). Anything else prompts: `&&`, `;`, `|`, newlines, quotes (`rm -rf "/tmp/x"`), `$`, backticks, backslashes, globs, `~`, spaces in paths, relative paths, `sudo`, `env`, `bash -c`, `xargs`. A one-line notice shows each auto-allow.
+1. **Never auto-allowed:** `mkfs`, `dd of=/dev/*`, `shred`, `chmod`, `truncate -s 0`, anything under `sudo`/`doas`/`su`. None is a plain `rm`, so no tier allows them and the judge never sees them.
+2. **Local-model judge, off by default.** With `ZANSHIN_GUARD_JUDGE=local`, a local llama-server (`127.0.0.1:8080`, model `qwen4-35b-a3b`) rules on the rest with a 4 s timeout (plus up to 1.5 s reading `git status`). It is only asked about the same plain `rm` line, where paths may also be relative (same characters, no `..`, not starting with `-`). Every target must resolve strictly inside the working directory (not the directory itself), no path component of a target or of the working directory may be `.git`, and the working directory must not be `/`, home or an ancestor of home. `env -C`, `cd`, `sudo`, quoting and multi-command lines never reach it. The judge can only turn a prompt into an allow; a deterministic check enforces that scope whatever the model says. Any error, timeout or unparsable reply prompts. Decisions are appended to `~/.local/state/zanshin/guard-ledger.jsonl`. Tune it with `~/bin/llm-batch node --experimental-strip-types scripts/guard-judge-eval.ts` (cases in `scripts/guard-judge-cases.jsonl`). `ZANSHIN_GUARD_JUDGE_URL`/`_MODEL` override the endpoint.
+3. **Prompt.** Every guard dialog reports the pane to [herdr](https://herdr.dev) as blocked while it is open and as working again after (only with `HERDR_ENV=1` and `HERDR_PANE_ID`). By default this goes over pi's `herdr:blocked` event, which herdr's own pi integration listens on; `ZANSHIN_HERDR_REPORT=cli` runs `herdr pane report-agent` instead, `off` disables it.
 
 ---
 

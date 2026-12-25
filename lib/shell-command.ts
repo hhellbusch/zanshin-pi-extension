@@ -21,8 +21,9 @@
  * No relative imports here, so tests can load this file with plain
  * `node --experimental-strip-types`.
  */
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 /** One simple command: its words with quotes removed. */
 export type Argv = string[];
@@ -504,6 +505,12 @@ export function detectKill(line: string): string | null {
 /** Device paths that are safe dd targets. */
 const HARMLESS_DEVICE = /^of=\/dev\/(?:null|stdout|stderr|fd\/\d+)$/;
 
+/** chmod argument whose "other" (last) octal digit has the write bit: 2, 3, 6, 7. */
+const worldWritable = (args: Argv): boolean => args.some((a) => /^[0-7]?[0-7]{2}[2367]$/.test(a));
+const ddToDevice = (args: Argv): boolean => args.some((a) => a.startsWith("of=/dev/") && !HARMLESS_DEVICE.test(a));
+const truncatesToZero = (args: Argv): boolean =>
+	args.some((a, k) => a === "-s0" || a === "--size=0" || ((a === "-s" || a === "--size") && args[k + 1] === "0"));
+
 /** risky-ops-guard: label for a destructive file-system command, or null. */
 export function riskyOpLabel(cmd: Argv): string | null {
 	const name = base(cmd[0]);
@@ -513,25 +520,134 @@ export function riskyOpLabel(cmd: Argv): string | null {
 	}
 	if (name === "chmod") {
 		if (hasFlag(args, "R", "--recursive")) return "chmod -R (recursive permission change)";
-		// "other" (last) octal digit has the write bit: 2, 3, 6, 7
-		if (args.some((a) => /^[0-7]?[0-7]{2}[2367]$/.test(a))) return "chmod world-writable (other write bit set)";
+		if (worldWritable(args)) return "chmod world-writable (other write bit set)";
 	}
 	if (name === "shred") return "shred (secure erase)";
-	if (name === "dd" && args.some((a) => a.startsWith("of=/dev/") && !HARMLESS_DEVICE.test(a))) {
-		return "dd writing to block device";
-	}
+	if (name === "dd" && ddToDevice(args)) return "dd writing to block device";
 	if (name === "mkfs" || name.startsWith("mkfs.")) return "mkfs (filesystem format)";
-	if (
-		name === "truncate" &&
-		args.some((a, k) => a === "-s0" || a === "--size=0" || ((a === "-s" || a === "--size") && args[k + 1] === "0"))
-	) {
-		return "truncate -s 0 (zero out file)";
-	}
+	if (name === "truncate" && truncatesToZero(args)) return "truncate -s 0 (zero out file)";
 	return null;
 }
 
 export function detectRiskyOp(line: string): string | null {
 	return firstLabel(line, riskyOpLabel);
+}
+
+// -- risky-ops-guard tiers -------------------------------------------------------
+
+/**
+ * Scratch roots for tier 0, the single list. `TMPDIR` is added when set to an
+ * absolute path that is not `/`, not the home directory, does not contain it
+ * and is not inside it (a `TMPDIR` under $HOME would make project files scratch).
+ * `XDG_RUNTIME_DIR` is deliberately not a root: it holds the session's live
+ * sockets (D-Bus, Wayland, PipeWire, gpg-agent, podman).
+ */
+export const SCRATCH_ROOTS = ["/tmp", "/var/tmp"] as const;
+export const SCRATCH_ROOT_ENV = ["TMPDIR"] as const;
+/** Top-level entries in a scratch root that belong to the desktop or system, not to a task: dot dirs (.X11-unix, .ICE-unix) and per-service private dirs. */
+const SYSTEM_SCRATCH_ENTRY = /^(?:\.|systemd-private-|tmux-|ssh-|pulse-|krb5cc)/;
+
+function realpathOrNull(p: string): string | null {
+	try {
+		return realpathSync(p);
+	} catch {
+		return null;
+	}
+}
+
+/** Resolved scratch roots that exist on this machine. */
+export function scratchRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+	const home = realpathOrNull(homedir()) ?? homedir();
+	const roots = new Set<string>();
+	for (const raw of [...SCRATCH_ROOTS, ...SCRATCH_ROOT_ENV.map((name) => env[name] ?? "")]) {
+		if (!raw.startsWith("/")) continue;
+		const real = realpathOrNull(raw);
+		if (!real || real === "/" || real === home || home.startsWith(real + sep) || real.startsWith(home + sep)) continue;
+		roots.add(real);
+	}
+	return [...roots];
+}
+
+/** Absolute path with symlinks resolved; for a path that does not exist yet, its nearest existing parent resolved plus the rest. */
+function realish(abs: string): string | null {
+	const rest: string[] = [];
+	for (let cur = abs; ; ) {
+		const real = realpathOrNull(cur);
+		if (real !== null) return join(real, ...rest.reverse());
+		const parent = dirname(cur);
+		if (parent === cur) return null;
+		rest.push(basename(cur));
+		cur = parent;
+	}
+}
+
+const RM_FLAG = /^(?:-[rRfvd]+|--(?:recursive|force|verbose|dir|one-file-system|preserve-root))$/;
+const ABS_PATH = /^\/[A-Za-z0-9._@+/-]*$/;
+/** Absolute, or relative and not starting with `-`. */
+const ANY_PATH = /^(?:\/|[A-Za-z0-9._@+])[A-Za-z0-9._@+/-]*$/;
+
+/**
+ * The paths of `line` when its raw text, trimmed, is one plain `rm`: known
+ * flags, an optional `--`, then only literal paths of safe characters
+ * (`[A-Za-z0-9._@+/-]`, no `..` component). Words are split on spaces and tabs
+ * only, so a newline, `;`, `&`, `|`, quote, `$`, backtick, backslash, glob or
+ * `~` leaves a word that matches nothing. Else null. This reads the text, not
+ * the parser's idea of the command: every allow below stands on it, so a
+ * quoting or wrapper edge case the parser gets wrong cannot become an allow.
+ */
+function plainRmPaths(line: string, pathRe: RegExp): string[] | null {
+	const words = line.replace(/^[ \t\n]+|[ \t\n]+$/g, "").split(/[ \t]+/);
+	if (words[0] !== "rm") return null;
+	let i = 1;
+	while (i < words.length && RM_FLAG.test(words[i])) i++;
+	if (words[i] === "--") i++;
+	const paths = words.slice(i);
+	if (paths.length === 0 || !paths.every((p) => pathRe.test(p) && !p.split("/").includes(".."))) return null;
+	return paths;
+}
+
+/**
+ * Tier 0 of risky-ops-guard: may this line run without a prompt? Yes only for
+ * a single plain `rm` of literal absolute paths (see plainRmPaths) that, after
+ * realpath (a missing target is judged by its nearest existing parent), lie
+ * strictly inside a scratch root, never the root itself and not in a system
+ * entry at its top (.X11-unix, systemd-private-*, tmux-*, ssh-*). Anything else,
+ * sudo, `cd`, quotes, `&&` and every other operation included, gets no allow
+ * here and prompts as it did before.
+ */
+export function scratchDeleteAllowed(line: string, env: NodeJS.ProcessEnv = process.env): boolean {
+	const paths = plainRmPaths(line, ABS_PATH);
+	if (!paths) return false;
+	const roots = scratchRoots(env);
+	return paths.every((t) => {
+		const real = realish(t);
+		return (
+			real !== null &&
+			roots.some((root) => real.startsWith(root + sep) && !SYSTEM_SCRATCH_ENTRY.test(real.slice(root.length + 1)))
+		);
+	});
+}
+
+/**
+ * Deterministic backstop under a judge "allow" (and the gate before asking
+ * it): true only for a single plain `rm` (plainRmPaths; paths may also be
+ * relative, not starting with `-`) whose every target, resolved against `cwd`
+ * with symlinks followed, lies strictly inside `cwd`, never `cwd` itself, and
+ * has no `.git` path component. Refused outright: a `cwd` that is not
+ * absolute, is `/`, the home directory or an ancestor of it, or has a `.git`
+ * component. `env -C`, `cd`, `sudo`, quoting and multi-command lines never
+ * match the plain form, so they never reach the judge.
+ */
+export function judgeAllowBackstop(line: string, cwd: string): boolean {
+	const paths = plainRmPaths(line, ANY_PATH);
+	if (!paths || !cwd.startsWith("/")) return false;
+	const home = realpathOrNull(homedir()) ?? homedir();
+	const here = realish(cwd);
+	if (here === null || here === "/" || here === home || home.startsWith(here + sep) || here.split(sep).includes(".git")) return false;
+	return paths.every((t) => {
+		const real = realish(resolve(here, t));
+		return real !== null && real.startsWith(here + sep) && !real.split(sep).includes(".git");
+	});
 }
 
 // -- pi-uninstall-guard --------------------------------------------------------
