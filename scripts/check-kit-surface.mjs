@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = resolve(__dirname, "..");
+const root = process.env.KIT_SURFACE_ROOT ? resolve(process.env.KIT_SURFACE_ROOT) : resolve(__dirname, "..");
 
 /** Pi runtime only — no SKILL.md */
 const PI_ONLY = new Set(["push", "pop", "stack"]);
@@ -226,7 +226,9 @@ const reachable = [
   read("extensions/zanshin.ts"),
 ].join("\n");
 for (const f of readdirSync(join(root, "kit")).filter((f) => f.endsWith(".md") && f !== "README.md")) {
-  if (!reachable.includes(f)) fail(`kit/${f}: not referenced from skills/, README.md, kit/README.md, or zanshin.ts`);
+  // Whole-name match: "STYLE.md" must not count as referenced by "WORKING-STYLE.md".
+  const named = new RegExp(`(?<![\\w.-])${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+  if (!named.test(reachable)) fail(`kit/${f}: not referenced from skills/, README.md, kit/README.md, or zanshin.ts`);
 }
 
 const kitIndex = read("kit/README.md");

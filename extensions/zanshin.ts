@@ -87,7 +87,13 @@ function isoUtcNow(): string {
  */
 function zanshinSection(): string {
 	const l0 = join(kitDir, "L0.md");
-	const body = existsSync(l0) ? readFileSync(l0, "utf8").trim() : "Zanshin kit files not found next to this extension.";
+	if (!existsSync(l0)) {
+		return (
+			"**Zanshin kit not found** next to this extension (unexpected after `pi install`). " +
+			"Ask the user for the path to the zanshin `kit/` directory if depth is needed."
+		);
+	}
+	const body = readFileSync(l0, "utf8").trim();
 	return `${body}\n\nZanshin kit, for depth only when a task needs it: \`${kitDir}/\``;
 }
 
