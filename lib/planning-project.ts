@@ -71,28 +71,6 @@ export function listPlanningProjects(cwd: string): string[] {
 	return names;
 }
 
-export function hasPlanningScope(cwd: string): boolean {
-	if (existsSync(join(cwd, "BRIEF.md"))) return true;
-	if (existsSync(join(cwd, ".planning", "BRIEF.md"))) return true;
-	if (anyProjectWhatsNext(cwd)) return true;
-	return listPlanningProjects(cwd).length > 0;
-}
-
-export function anyProjectWhatsNext(cwd: string): boolean {
-	const root = join(cwd, ".planning");
-	if (existsSync(join(root, "whats-next.md"))) return true;
-	let entries: string[] = [];
-	try {
-		entries = readdirSync(root);
-	} catch {
-		return false;
-	}
-	return entries.some((name) => {
-		const child = planningChildDir(cwd, name);
-		return child !== null && existsSync(join(child, "whats-next.md"));
-	});
-}
-
 /** explicit project name, or the sole BRIEF. Never the newest mtime. */
 export function resolvePlanningProject(cwd: string, explicit?: string): PlanningResolution {
 	const name = explicit?.trim();

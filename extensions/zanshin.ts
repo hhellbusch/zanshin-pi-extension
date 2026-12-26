@@ -17,7 +17,6 @@ import { fileURLToPath } from "node:url";
 import {
 	checkpointUserMessage,
 	formatResumeGitState,
-	hasPlanningScope,
 	parseGitResume,
 	resolveCheckpointArg,
 	resolveShoshinArg,
@@ -104,9 +103,9 @@ export default function (pi: ExtensionAPI) {
 
 	let stack: string[] = [];
 
-	// - Session start: restore state + auto-shoshin notify -
+	// - Session start: restore the stack, show the guard count -
 
-	pi.on("session_start", async (event, ctx) => {
+	pi.on("session_start", async (_event, ctx) => {
 		stack = [];
 
 		for (const entry of ctx.sessionManager.getEntries()) {
@@ -126,15 +125,6 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.setStatus("zanshin-guards", label);
 		} catch {
 			// Non-fatal -- skip if directory read fails
-		}
-
-		if (event.reason === "startup") {
-			if (hasPlanningScope(ctx.cwd)) {
-				ctx.ui.notify(
-					"Zanshin: existing project detected -- run /shoshin (revalidate handoff before mutating)",
-					"info",
-				);
-			}
 		}
 	});
 

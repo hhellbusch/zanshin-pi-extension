@@ -8,10 +8,8 @@ import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-	anyProjectWhatsNext,
 	checkpointUserMessage,
 	formatResumeGitState,
-	hasPlanningScope,
 	parseGitResume,
 	resolveCheckpointArg,
 	resolvePlanningProject,
@@ -136,16 +134,6 @@ test("shoshin treats an unknown one-word topic as framing", () => {
 	brief(root, "alpha", 1_000);
 	assert.deepEqual(resolveShoshinArg(root, "auth"), { status: "framing" });
 	assert.equal(resolveCheckpointArg(root, "auth").status, "missing");
-});
-
-test("a handoff without BRIEF.md is visible at startup", () => {
-	const root = tempDir("zanshin-plan-");
-	mkdirSync(join(root, ".planning", "nobrief"), { recursive: true });
-	writeFileSync(join(root, ".planning", "nobrief", "whats-next.md"), "# handoff\n");
-	assert.equal(anyProjectWhatsNext(root), true);
-	assert.equal(hasPlanningScope(root), true);
-	const chosen = resolveCheckpointArg(root, "nobrief");
-	assert.equal(chosen.status, "chosen");
 });
 
 test("a detached checkout records HEAD as detached and keeps the hash", () => {

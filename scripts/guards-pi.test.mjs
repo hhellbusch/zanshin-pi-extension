@@ -291,6 +291,25 @@ test("relative link guard checks markdown anywhere in the repo from a subdirecto
 	assert.match(calls.select[0].title, /1 broken relative link/);
 });
 
+test("session start restores the stack and shows the guard count, without a toast", async () => {
+	const cwd = repo().dir;
+	mkdirSync(join(cwd, ".planning", "alpha"), { recursive: true });
+	writeFileSync(join(cwd, ".planning", "alpha", "BRIEF.md"), "# alpha\n");
+	const { ctx, calls } = fakeCtx(cwd);
+	const status = {};
+	ctx.sessionManager = {
+		getEntries: () => [{ type: "custom", customType: "zanshin-stack", data: { stack: ["auth"] } }],
+	};
+	ctx.ui.theme = { fg: (_color, text) => text };
+	ctx.ui.setStatus = (key, text) => (status[key] = text);
+	await handlers.zanshin.session_start({ type: "session_start", reason: "startup" }, ctx);
+	assert.deepEqual(calls.notify, []);
+	const guards = readdirSync(join(root, "extensions")).filter((f) => f.endsWith("-guard.ts")).length;
+	assert.match(status["zanshin-guards"], new RegExp(`\\b${guards} guards$`));
+	await commands.stack.handler("", ctx);
+	assert.match(calls.notify[0], /1\. auth/);
+});
+
 test("zanshin adds a prompt section instead of replacing the system prompt", async () => {
 	const event = {
 		type: "before_agent_start",

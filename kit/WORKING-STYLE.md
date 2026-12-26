@@ -41,7 +41,6 @@ The zanshin-pi-extension provides the following auto-behaviors:
 |----------|-----------|
 | L0 injection | Injects a minimal practice block into every agent turn |
 | Slash commands | `/spar`, `/shoshin`, `/kaeshi`, `/yomi`, `/craft`, `/domain-language`, `/kihon`, `/unslop`, `/checkpoint`, `/push`, `/pop`, `/stack` |
-| Session notify | Detects existing project files (`BRIEF.md`, `whats-next.md`) at session start |
 | Stack persistence | Survives context resets via pi session state |
 
 **Loading the full discipline:** The extension reads on demand — this file is loaded when a practice is invoked, not at session start. This keeps prompt overhead minimal.
@@ -53,7 +52,7 @@ The zanshin-pi-extension provides the following auto-behaviors:
 | Practice | How it activates |
 |----------|-----------------|
 | **Spar** | `/spar [target]` — or "spar this" / "challenge this approach" |
-| **Shoshin** | `/shoshin` — or auto-notify on session start with existing project |
+| **Shoshin** | `/shoshin` — also before you change anything on the strength of a handoff |
 | **Kaeshi** | `/kaeshi [goal]` — inversion / what guarantees failure |
 | **Yomi** | `/yomi [action]` — second-order / and then what |
 | **Craft** | `/craft [target]` — or "apply craft principles" on code or design |
@@ -146,8 +145,6 @@ Verify framing against source documents before inheriting prior context. Ask a s
 #### Invoked
 
 `/shoshin [target]` or "apply shoshin" / "what are we assuming?" → read and follow `skills/shoshin/SKILL.md`.
-
-**Auto-notify (Pi):** Session start with existing project → notify to run `/shoshin` (notify only, not auto-run).
 
 **Ordering:** Apply shoshin before spar when the problem may be mis-stated. Apply spar after shoshin when framing holds but the solution needs challenge. Optional: `/kaeshi` (rails) or `/yomi` (ripples) between them when the goal or action is clear but failure modes or consequence chains are not.
 
@@ -354,7 +351,7 @@ Before a later session mutates the repository or a live environment:
 3. Refresh assumptions that depended on changed state.
 4. If something cannot be checked, **say the uncertainty** — don’t silently treat the handoff as current.
 
-**Executable entry point (skills-only and Pi):** `/shoshin` step “Resume revalidation” — Pi also notifies “run /shoshin” when an existing project is detected. This section is the full rationale. `/checkpoint` and `/whats-next` **save** comparison fields (branch, short hash, UTC ISO time); they do not run the check. Name the project when more than one `BRIEF.md` exists — the newest brief is not the active project. Pi’s `/checkpoint` prompt includes the comparison line; skills-only reads `skills/checkpoint/SKILL.md` and `skills/whats-next/SKILL.md`.
+**Executable entry point (skills-only and Pi):** `/shoshin` step “Resume revalidation”. This section is the full rationale. `/checkpoint` and `/whats-next` **save** comparison fields (branch, short hash, UTC ISO time); they do not run the check. Name the project when more than one `BRIEF.md` exists — the newest brief is not the active project. Pi’s `/checkpoint` prompt includes the comparison line; skills-only reads `skills/checkpoint/SKILL.md` and `skills/whats-next/SKILL.md`.
 
 #### Recovery
 

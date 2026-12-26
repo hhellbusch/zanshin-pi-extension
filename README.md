@@ -104,11 +104,12 @@ Registered by `extensions/zanshin.ts`. Not required for Codex or Cursor.
 
 ## Auto-behaviors
 
-Registered by `extensions/zanshin.ts`. Fire without any command.
+Registered by `extensions/zanshin.ts`. Fire without any command. None of them shows a pop-up.
 
 | Behavior | When | What happens |
 |----------|------|-------------|
-| **Session notify** | Session starts with an existing project (`BRIEF.md` or `.planning/<project>/whats-next.md`) | Notification: "existing project detected — run /shoshin" |
+| **Default practice** | Every agent run | [`kit/L0.md`](kit/L0.md) is a section of the system prompt |
+| **Guard count** | Session start | The footer shows how many guards are installed |
 | **Stack persistence** | Always | Stack state survives context resets and session restarts via `pi.appendEntry()` |
 
 ---
