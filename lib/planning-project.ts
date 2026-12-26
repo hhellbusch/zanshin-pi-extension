@@ -200,3 +200,5 @@ export function checkpointUserMessage(opts: {
 		`**Stack:** ${opts.stackState}`
 	);
 }
+
+export const brokenOnPurpose: number = "not a number";
