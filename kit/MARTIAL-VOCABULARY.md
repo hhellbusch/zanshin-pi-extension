@@ -18,7 +18,7 @@ Related: `WORKING-STYLE.md`, `AGILE-ARTIFACT-DISCIPLINE.md`, `DESIGN-PHILOSOPHY.
 | **spar** | Adversarial pressure-test (≈ **kumite** 組手 — engaging hands) | Active (`/spar`) — **keep English name** |
 | **kaeshi** (返し) | Reversal — what guarantees failure? | Active (`/kaeshi`) |
 | **yomi** (読み) | Reading ahead — and then what? | Active (`/yomi`) |
-| **shu-ha-ri** (守破離) | Follow → break → leave the form | Light (WORKING-STYLE section) |
+| **shu-ha-ri** (守破離) | Follow → break → leave the form | Light (this file) |
 | **heijōshin** (平常心) | Everyday mind under pressure | Light (consumer AGENTS ambient) |
 | **ukemi** (受身) | Breakfall — cheap landing if the attempt is wrong | Light (consumer AGENTS ambient) |
 | **kihon** (基本) | Fundamentals — drillable basics that catch easy pitfalls | Active (`/kihon`, `kit/kihon/`) |
@@ -120,7 +120,6 @@ Don’t invent martial names for these unless a gap appears that plain language 
 2. **Ha (破)** — bend when the situation is clearer than the template.
 3. **Ri (離)** — act from the stance without clinging to the checklist — without dropping verification or treating fluency as evidence.
 
-**Where:** `WORKING-STYLE.md` → “How to use this kit over time (shu-ha-ri)”.  
 **Not a slash skill.** `/shu-ha-ri` would be meta-cosplay. Use the language when asking “are we cargo-culting the kit?”  
 **Tension:** Fake ri skips spar/verification; real ri still hits the three failure modes.
 
@@ -202,7 +201,7 @@ The space and timing of engagement: when to close (spar, dig, patch) vs stay out
 
 **Kit tension it names:** Over-sparring and over-tooling — closing distance on every idea. Under-engagement — never sparring a load-bearing plan.
 
-**Possible later shape:** One paragraph under spar failure modes in WORKING-STYLE (“check maai”). Not a skill unless people keep mis-timing engagement after that.
+**Possible later shape:** One line next to spar in WORKING-STYLE (“check maai”). Not a skill unless people keep mis-timing engagement after that.
 
 ### Kata ↔ randori — form vs free practice
 
@@ -237,9 +236,9 @@ Before a seed becomes a skill or grows beyond a short ambient note:
 
 ## Open threads
 
-- Shu-ha-ri essay in a consumer philosophy track? Only if the WORKING-STYLE paragraph isn’t enough.
+- Shu-ha-ri essay in a consumer philosophy track? Only if the section in this file isn’t enough.
 - Heijōshin / ukemi: after real uses — keep ambient, drop, or promote a skill.
 - Fudōshin: try as a one-line add-on to ops ambient only if heijōshin alone isn’t enough on bridge calls.
-- Maai: WORKING-STYLE one-liner under spar only if over-sparring stays common.
+- Maai: WORKING-STYLE one-liner next to spar only if over-sparring stays common.
 - Mushin: leave parked.
 - Omakase / CoC: refine agent-toggle characterization after a real Codex Ansible craft pass (`DESIGN-PHILOSOPHY.md`).

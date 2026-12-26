@@ -324,7 +324,7 @@ git commit
   └── [commit proceeds if all pass]
 ```
 
-This pipeline runs automatically on every commit without any command. The model handles remediation when blocked — it reads the block reason, takes the required action (run `/review`, fix a link, remove a credential), and retries.
+This pipeline runs automatically on every commit without any command. The model handles remediation when blocked — it reads the block reason, takes the required action (fix a link, remove a credential), and retries.
 
 ---
 
@@ -334,7 +334,7 @@ Portable markdown files that ship under `kit/`. Any AI tool can read these direc
 
 | File | Purpose |
 |------|---------|
-| [`WORKING-STYLE.md`](kit/WORKING-STYLE.md) | Full reference: rationale, examples, edge cases, extension behavior |
+| [`WORKING-STYLE.md`](kit/WORKING-STYLE.md) | The rules behind the skills: verification, checkpoints and resuming, review status, branching |
 | [`STYLE.md`](kit/STYLE.md) | Writing defaults: voice, structure, docs, cross-linking |
 | [`STYLE.template.md`](kit/STYLE.template.md) | Blank template with `[DEFINE]` placeholders for project-owned style guides |
 | [`AI-DISCLOSURE.md`](kit/AI-DISCLOSURE.md) | Review status conventions: how to interpret AI-assisted content, validation types, standard footer text |
@@ -417,10 +417,12 @@ git submodule update --init --recursive
 
 ---
 
+## Changing the extensions
+
+Read [`docs/CODING-CONVENTIONS.md`](docs/CODING-CONVENTIONS.md) first: ASCII-only source, how guards block, how to call commands.
+
+---
+
 ## License
 
 MIT
-
-### ASCII-safe source files
-
-All  files in  and  are ASCII-only. The edit tool matches bytes exactly — multi-byte UTF-8 in comments causes match failures. See .

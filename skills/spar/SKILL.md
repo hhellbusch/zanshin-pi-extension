@@ -68,7 +68,7 @@ Produce 3-7 arguments. For each:
 - Check for the target's own thesis being violated by the target itself (the most valuable finding).
 - Look for assertions dressed as evidence — confident prose covering unverified claims.
 - Consider what audience would find this unconvincing, and why.
-- Do NOT pad with weak arguments to hit a count. 3 strong arguments beat 7 weak ones.
+- Do NOT pad with weak arguments to hit a count. 3 strong arguments beat 7 weak ones. Fewer than 3 genuine ones? Say so instead of filling up.
 
 ### Step 4: Self-audit
 

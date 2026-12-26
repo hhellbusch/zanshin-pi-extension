@@ -64,7 +64,7 @@ Briefs, roadmaps, backlog items, handoffs.
 
 **Backlog items:** Include enough context that a fresh session understands the item without the original conversation. Link to relevant files. State definition of done.
 
-**Handoffs:** Orient the next session, don't summarize this one. What's in flight, what's decided, what the next step is. See `WORKING-STYLE.md` for the checkpoint format.
+**Handoffs:** Orient the next session, don't summarize this one. What's in flight, what's decided, what the next step is. See `skills/checkpoint/SKILL.md` for the format.
 
 **Changelogs:** Append-only. Each entry: date, what changed, why. Short.
 

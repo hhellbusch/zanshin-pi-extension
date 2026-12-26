@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `checkpoint` now also writes the handoff that `whats-next` wrote: say "write a handoff" or `/checkpoint handoff [project]`. One format instead of two; the file is still `.planning/<project>/whats-next.md`, and `/shoshin` still reads older entries. It saves first and then offers a spar, not the other way round.
+- `kit/WORKING-STYLE.md` is about 1.7k tokens instead of 7.1k. It keeps every rule that changes what an agent does and drops the reasons, the examples, and what the skills, the README and `docs/CODING-CONVENTIONS.md` already say.
 
 ### Removed
 

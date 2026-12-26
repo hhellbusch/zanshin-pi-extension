@@ -50,7 +50,7 @@ Run this when a project handoff exists **and** the session may mutate the repo o
 4. **If drift:** say what changed; refresh assumptions that depended on the old state before proceeding to mutate.
 5. **If unchecked or the project was ambiguous:** state the uncertainty explicitly — do not treat the handoff as current.
 
-Keep this to a short comparison block (see output format). Full rationale: `kit/WORKING-STYLE.md` → Progressive bookkeeping → On resume.
+Keep this to a short comparison block (see output format). The rule: `kit/WORKING-STYLE.md` → Progressive bookkeeping → On resume.
 
 ### 3. Read source artifacts
 
