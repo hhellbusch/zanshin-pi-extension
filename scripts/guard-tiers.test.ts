@@ -6,17 +6,18 @@
  */
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { judgeCommand, judgeEnabled, parseVerdict } from "../lib/guard-judge.ts";
 import { askGuard, reportHerdrBlocked } from "../lib/guard-ui.ts";
 import { detectRiskyOp, judgeAllowBackstop, scratchDeleteAllowed, scratchRoots } from "../lib/shell-command.ts";
+import { tempDir } from "./temp-dirs.mjs";
 
 const env = {} as NodeJS.ProcessEnv; // fixed roots: /tmp and /var/tmp
 const tier0 = (cmd: string) => scratchDeleteAllowed(cmd, env);
 /** A scratch box under /tmp itself, whatever TMPDIR is: tier 0 reads the fixed roots, not os.tmpdir(). */
-const scratchBox = () => mkdtempSync("/tmp/zk-tier0-");
+const scratchBox = () => tempDir("zk-tier0-", "/tmp");
 
 // -- tier 0 --------------------------------------------------------------------
 
@@ -239,7 +240,7 @@ test("tier 0 keeps system entries at the top of a scratch root asking", () => {
 
 test("judge backstop: only a single plain rm strictly inside the cwd, never .git", () => {
 	const home = homedir();
-	const app = mkdtempSync("/tmp/zk-app-");
+	const app = tempDir("zk-app-", "/tmp");
 	mkdirSync(join(app, "dist"));
 	mkdirSync(join(app, ".git"));
 	mkdirSync(join(app, "sub", ".git"), { recursive: true });
@@ -322,7 +323,7 @@ const reply = (content: unknown, init: { ok?: boolean; status?: number } = {}) =
 	})) as unknown as typeof fetch;
 
 function judgeIn(fetchStub: typeof fetch, timeoutMs = 4000) {
-	const ledgerPath = join(mkdtempSync(join(tmpdir(), "zk-ledger-")), "state", "guard-ledger.jsonl");
+	const ledgerPath = join(tempDir("zk-ledger-"), "state", "guard-ledger.jsonl");
 	const run = (command = "rm -rf node_modules", cwd = "/work/app") =>
 		judgeCommand(command, cwd, { env: {}, fetch: fetchStub, ledgerPath, gitStatus: " M src/a.ts", timeoutMs });
 	const ledger = () => readFileSync(ledgerPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -407,7 +408,7 @@ test("parseVerdict accepts fenced JSON and nothing looser", () => {
 });
 
 test("an unwritable ledger does not change the verdict", async () => {
-	const blocked = join(mkdtempSync(join(tmpdir(), "zk-ledger-")), "file");
+	const blocked = join(tempDir("zk-ledger-"), "file");
 	writeFileSync(blocked, "");
 	const r = await judgeCommand("rm -rf dist", "/w", {
 		fetch: reply('{"verdict":"allow","reason":"x"}'),
@@ -463,7 +464,7 @@ test("herdr: a dialog reports blocked, then unblocked, on every outcome", async 
 });
 
 test("herdr cli mode runs `herdr pane report-agent` in order; a missing herdr is silent", async () => {
-	const bin = mkdtempSync(join(tmpdir(), "zk-herdr-"));
+	const bin = tempDir("zk-herdr-");
 	const log = join(bin, "calls.log");
 	writeFileSync(join(bin, "herdr"), `#!/bin/sh\necho "$*" >> "${log}"\n`);
 	chmodSync(join(bin, "herdr"), 0o755);
