@@ -53,7 +53,7 @@ test("sole brief is chosen", () => {
 	const chosen = resolvePlanningProject(root);
 	assert.equal(chosen.status, "chosen");
 	if (chosen.status !== "chosen") return;
-	assert.equal(chosen.name, "alpha");
+	assert.equal(chosen.name, "broken-on-purpose");
 });
 
 test("checkpoint prompt records branch, hash, and ISO time", () => {
