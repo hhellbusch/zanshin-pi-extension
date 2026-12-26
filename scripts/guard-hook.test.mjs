@@ -105,12 +105,12 @@ test("a deny names the file and the fix, and does not repeat the credential", as
 	const { json } = await runHook(guardHook, bash(c.command, c.cwd));
 	const reason = json.hookSpecificOutput.permissionDecisionReason;
 	assert.match(reason, /API key \(sk-\.\.\.\) in conf\/app\.env/);
-	assert.match(reason, /Remove them from the staged files/);
+	assert.match(reason, /Remove them from the files, stage again/);
 	assert.doesNotMatch(reason, /AbC123/);
 });
 
-test("only Bash and WebFetch are looked at", async () => {
-	assert.equal(hooks.PreToolUse[0].matcher, "Bash|WebFetch");
+test("only Bash calls are looked at", async () => {
+	assert.equal(hooks.PreToolUse[0].matcher, "Bash");
 	for (const input of [call("Read", { file_path: "/x/rm -rf" }), call("Write", { file_path: "/x", content: "rm -rf /" })]) {
 		const r = await runHook(guardHook, input);
 		assert.equal(r.code, 0);
@@ -118,27 +118,18 @@ test("only Bash and WebFetch are looked at", async () => {
 	}
 });
 
-test("YouTube WebFetch: silent by default, denied with the pointer when configured", async () => {
-	const env = { ZANSHIN_GUARD_YOUTUBE: "tools/transcript.py <url>" };
-	const yt = ["https://www.youtube.com/watch?v=x", "https://youtu.be/x", "http://m.youtube.com/x", "https://YOUTUBE.com/"];
-	const other = ["https://example.com/?u=youtube.com", "https://notyoutube.com/", "https://youtube.com.example.org/", "not a url"];
-	for (const url of yt) {
-		assert.equal((await runHook(guardHook, call("WebFetch", { url, prompt: "p" }))).stdout, "", url);
-		const r = await runHook(guardHook, call("WebFetch", { url, prompt: "p" }), { env });
-		assertContract(r);
-		assert.equal(decisionOf(r), "deny", url);
-		assert.match(r.json.hookSpecificOutput.permissionDecisionReason, /tools\/transcript\.py <url>/);
-	}
-	for (const url of other) assert.equal((await runHook(guardHook, call("WebFetch", { url, prompt: "p" }), { env })).stdout, "", url);
+test("an ask tells Claude what to do when nobody can answer", async () => {
+	const { json } = await runHook(guardHook, bash("rm -rf build"));
+	assert.match(json.hookSpecificOutput.permissionDecisionReason, /If nobody can approve this, do not look for a way around it/);
 });
 
-test("a staged diff cannot be hidden or used to run code by the repo's git config", async () => {
-	const c = prepareCases().find((x) => x.expect === "deny");
-	const marker = join(box, "ran");
-	const config = join(c.cwd, ".git", "config");
-	writeFileSync(config, `${readFileSync(config, "utf8")}[color]\n\tui = always\n[diff]\n\texternal = touch '${marker}' #\n[core]\n\tfsmonitor = touch '${marker}' #\n`);
-	assert.equal(decisionOf(await runHook(guardHook, bash("git commit -m x", c.cwd))), "deny");
-	assert.throws(() => readFileSync(marker), /ENOENT/);
+test("a very long unreadable command asks quickly instead of running out of memory", async () => {
+	const started = Date.now();
+	const r = await runHook(guardHook, bash(`sudo --no-such-option ${"rm x ".repeat(25000)}`));
+	assertContract(r);
+	assert.equal(decisionOf(r), "ask");
+	assert.equal(decisionOf(await runHook(guardHook, bash(`sudo --no-such-option ${"word ".repeat(50000)}`))), "none");
+	assert.ok(Date.now() - started < 4000);
 });
 
 // -- when the hook breaks ------------------------------------------------------
@@ -191,6 +182,16 @@ test("broken: no node, or a node that cannot load TypeScript, is reported at ses
 	}
 });
 
+test("broken: rules that load but give wrong answers fail the self-test", async () => {
+	const dir = install("wrong");
+	writeFileSync(join(dir, "lib", "shell-command.ts"), `
+export const detectRiskyOp = () => null; export const detectKill = () => null; export const detectForcePush = () => null;
+export const scratchDeleteAllowed = () => false; export const commitScans = () => [];
+`);
+	const { json } = await runHook(checkHook, {}, { dir });
+	assert.match(json.systemMessage, /guards are broken: the self-test gave a wrong answer/);
+});
+
 test("a working install says nothing at session start", async () => {
 	const r = await runHook(checkHook, {});
 	assert.equal(r.code, 0);
@@ -206,7 +207,7 @@ test("broken: a git that hangs becomes a prompt before Claude Code's timeout", a
 	const r = await runHook(guardHook, bash("git commit -m x"), { env: { PATH: `${bin}:${process.env.PATH}` } });
 	assertContract(r);
 	assert.equal(decisionOf(r), "ask");
-	assert.match(r.json.hookSpecificOutput.permissionDecisionReason, /could not scan the staged changes/);
+	assert.match(r.json.hookSpecificOutput.permissionDecisionReason, /could not scan this commit \(git took too long\)/);
 	assert.ok(Date.now() - started < guardHook.timeout * 1000 - 1000, "answers with a second to spare");
 });
 

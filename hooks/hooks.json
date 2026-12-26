@@ -1,5 +1,5 @@
 {
-  "description": "Load the zanshin L0 defaults (kit/L0.md) at session start, and run the zanshin guards before Bash and WebFetch calls.",
+  "description": "Load the zanshin L0 defaults (kit/L0.md) at session start, and run the zanshin guards before Bash calls.",
   "hooks": {
     "SessionStart": [
       {
@@ -18,7 +18,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|WebFetch",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",

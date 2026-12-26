@@ -21,16 +21,14 @@
  *   - a crash: "ask" if the command mentions anything a guard covers
  *     (MENTIONS), otherwise no decision plus a visible message.
  *   - too slow: hooks.json gives it 10 s, then Claude Code goes on without it.
- *     The only slow step, git, is capped below that and then asks.
+ *     The only slow step, the commit scan, stops itself at 6 s and then asks.
  *
  * Plain JavaScript, not TypeScript, so that an old node can run far enough to
  * say what is wrong.
  */
-import { execFileSync } from "node:child_process";
 
-const GIT_BUDGET_MS = 6000;
 /** Every command name or git subcommand a guard can flag. Only used when the parser is unavailable. */
-const MENTIONS = /\b(?:rm|chmod|shred|dd|mkfs|truncate|pkill|killall|fuser|kill|push|commit)\b/;
+const MENTIONS = /\b(?:rm|chmod|shred|dd|mkfs|truncate|pkill|killall|fuser|kill|push|commit)\b|-delete\b/;
 const UNATTENDED = "If nobody can approve this, do not look for a way around it: leave it undone and report it.";
 
 const emit = (output) => process.stdout.write(`${JSON.stringify(output)}\n`);
@@ -42,47 +40,23 @@ const errorText = (err) => String(err?.message ?? err).split("\n")[0].slice(0, 3
 /** This node cannot load .ts files: older than 22.18, or type stripping switched off. */
 const cannotLoadTs = (err) => err?.code === "ERR_UNKNOWN_FILE_EXTENSION";
 
-/** WebFetch on YouTube returns no transcript. Off unless ZANSHIN_GUARD_YOUTUBE says what to use instead. */
-function youtubeReason(url) {
-	const instead = process.env.ZANSHIN_GUARD_YOUTUBE?.trim();
-	if (!instead || !URL.canParse(url)) return null;
-	const host = new URL(url).hostname.replace(/\.$/, "");
-	if (host !== "youtu.be" && host !== "youtube.com" && !host.endsWith(".youtube.com")) return null;
-	return `youtube-guard: WebFetch cannot read a YouTube video. Use this instead: ${instead}`;
-}
-
-/** secrets-guard: what is staged in each directory the command would commit in. */
-async function commitFindings(dirs) {
-	const { scanForSecrets } = await import("../lib/secrets-scan.ts");
-	const deadline = Date.now() + GIT_BUDGET_MS;
-	const hits = [];
-	for (const cwd of dirs) {
-		let diff;
-		try {
-			// This runs before the user approved anything, so nothing the repo's config names may run,
-			// and color or an external diff must not hide the leading "+".
-			diff = execFileSync(
-				"git",
-				["-c", "core.fsmonitor=false", "diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"],
-				{ cwd, encoding: "utf8", maxBuffer: 2 ** 28, stdio: ["ignore", "pipe", "ignore"], timeout: Math.max(1, deadline - Date.now()) },
-			);
-		} catch (err) {
-			// Not a repository, no such directory, no git: the commit fails there too.
-			if (typeof err.status === "number" || err.code === "ENOENT") continue;
-			return [["ask", `secrets-guard: could not scan the staged changes (${err.code ?? errorText(err)}). Check them for credentials before committing.`]];
-		}
-		hits.push(...scanForSecrets(diff));
+/** secrets-guard: what the command would commit. */
+async function commitFindings(scans) {
+	const { scanCommits } = await import("../lib/secrets-scan.ts");
+	const { hits, failed } = await scanCommits(scans);
+	if (hits.length > 0) {
+		// File and kind only: the line itself would copy the credential into the transcript.
+		const list = [...new Set(hits.map((h) => `  - ${h.label} in ${h.file}`))];
+		const more = list.length > 20 ? `\n  - and ${list.length - 20} more` : "";
+		return [[
+			"deny",
+			`secrets-guard: this commit would contain potential credentials:\n${list.slice(0, 20).join("\n")}${more}\n` +
+				"Remove them from the files, stage again, then commit. If a listed file is not meant for this commit, name the files to add. " +
+				'For a false positive such as a docs example, use a clearly fake value ("your-password-here"); a comment does not clear it.',
+		]];
 	}
-	if (hits.length === 0) return [];
-	// File and kind only: the line itself would copy the credential into the transcript.
-	const list = [...new Set(hits.map((h) => `  - ${h.label} in ${h.file}`))];
-	const more = list.length > 20 ? `\n  - and ${list.length - 20} more` : "";
-	return [[
-		"deny",
-		`secrets-guard: potential credentials in staged content:\n${list.slice(0, 20).join("\n")}${more}\n` +
-			"Remove them from the staged files, stage again, then commit. For a false positive such as a docs example, " +
-			'use a clearly fake value ("your-password-here"); a comment does not clear it.',
-	]];
+	if (failed) return [["ask", `secrets-guard: could not scan this commit (${failed}). Check it for credentials first.`]];
+	return [];
 }
 
 /** Every objection to a shell command, as [decision, reason]. */
@@ -101,18 +75,13 @@ async function commandFindings(command, cwd) {
 	}
 	const push = rules.detectForcePush(command);
 	if (push) findings.push(["ask", `git-force-push-guard: ${push}. Others may have work based on the old history.`]);
-	const dirs = rules.gitCommitDirs(command, cwd);
-	if (dirs.length > 0) findings.push(...(await commitFindings(dirs)));
+	const scans = rules.commitScans(command, cwd);
+	if (scans.length > 0) findings.push(...(await commitFindings(scans)));
 	return findings;
 }
 
 async function onToolCall(input) {
 	if (typeof input?.tool_name !== "string") return warn("the hook input names no tool, so this call was not checked.");
-	if (input.tool_name === "WebFetch") {
-		const reason = youtubeReason(input.tool_input?.url);
-		if (reason) decide("deny", reason);
-		return;
-	}
 	if (input.tool_name !== "Bash") return;
 	const command = input.tool_input?.command;
 	if (typeof command !== "string") return warn("the hook input has no command, so this call was not checked.");
