@@ -121,13 +121,12 @@ The plugin runs four of the guards below before every `Bash` call (and every she
 
 | Guard | Claude Code does | On |
 |---|---|---|
-| `risky-ops-guard` | asks | recursive `rm`, `chmod -R` or world-writable, `shred`, `dd` to a device, `mkfs`, `truncate -s 0` |
+| `risky-ops-guard` | asks | recursive `rm`, `find -delete`, `chmod -R` or world-writable, `shred`, `dd` to a device, `mkfs`, `truncate -s 0` |
 | `process-guard` | asks | `pkill`, `killall`, `fuser -k`, `kill` (not `kill $!`, `kill %1`, `kill -0`) |
-| `git-force-push-guard` | asks | `--force`, `-f`, `--force-with-lease`, `+refspec` |
-| `secrets-guard` | denies | `git commit` with credentials in the staged content; the message names the file and the fix |
-| `youtube-guard` | denies, off by default | `WebFetch` on YouTube, which returns no transcript. To turn it on, set `ZANSHIN_GUARD_YOUTUBE` to the tool to use instead, for example under `env` in a project's `.claude/settings.json` |
+| `git-force-push-guard` | asks | `--force`, `-f`, `--force-with-lease`, `+refspec`, `--mirror` (not with `--dry-run`) |
+| `secrets-guard` | denies | `git commit` when what it would commit holds credentials; the message names the file and the fix |
 
-Everyday commands that will ask: `rm -rf node_modules`, `rm -rf build && npm run build`, `kill 12345`, `git push --force-with-lease` after a rebase. A lone `rm -rf /tmp/some/path` does not.
+Everyday commands that will ask: `rm -rf node_modules`, `rm -rf build && npm run build`, `find . -name '*.pyc' -delete`, `trap 'rm -rf "$tmp"' EXIT`, `kill 12345`, `git push --force-with-lease` after a rebase. A lone `rm -rf /tmp/some/path`, with or without `2>/dev/null`, does not.
 
 **The hook never answers "allow".** It asks, denies, or stays silent, and silence leaves your own [permission rules](https://code.claude.com/docs/en/permissions) in charge. It cannot approve anything you have not approved. An allow rule such as `Bash` does not switch it off either.
 
@@ -148,10 +147,17 @@ So an unattended job that must delete a build directory needs a plain `rm -rf /t
 | node missing, or older than 22.18 | A warning to you and to Claude at session start. After that the commands are not checked |
 | The guard crashes | It asks about any command that mentions a guarded operation. For the rest, a message says the command was not checked |
 | Unreadable hook input | No decision, and a message |
-| `git` takes longer than 6 s on a commit | It asks |
+| `git` cannot show what a commit holds, or takes longer than 6 s | It asks |
 | The hook takes longer than 10 s | Claude Code goes on without it and says that the hook did not answer in time |
 
-It does not block on failure (`onFailure: "block"`), because a broken guard would then stop every command. It is a seat belt against mistakes, not a sandbox: a script file that deletes things is not read. Use [sandboxing](https://code.claude.com/docs/en/sandboxing) for enforcement.
+It does not block on failure (`onFailure: "block"`), because a broken guard would then stop every command.
+
+**What it does not catch.** It is a seat belt against mistakes, not a sandbox. It reads the command line and nothing else. Use [sandboxing](https://code.claude.com/docs/en/sandboxing) for enforcement. These run without a question:
+
+- **Commands it cannot see:** script files, `make` targets, `npm run` scripts, shell and git aliases, `python -c` and other interpreters, `curl ... | sh`, `ssh host '...'`, `docker exec`, `kubectl exec`, and wrappers it does not know, such as `watch` or `parallel`.
+- **Names built at run time:** `$CMD -rf x`, or `eval` of a variable.
+- **Other ways to lose work:** `rm file`, `mv` or `>` over a file, `git reset --hard`, `git clean -fd`, `git checkout .`, `git push --delete`.
+- **Credentials:** a file that the same command writes before it commits it, a new repository made by the same command, a commit made by a script or through `--git-dir`, formats that are not in the pattern list, and a secret in the commit message.
 
 **Differences from Pi:** no local-model judge, no notice for each scratch delete it lets through, and no `pi-uninstall-guard` or link checks. The secrets message leaves out the matching line, so the credential is not copied into the transcript.
 
@@ -171,11 +177,11 @@ These are the Pi versions. Nine guard extensions run automatically — no comman
 |-----------|----------|------|----------------|
 | `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
-| `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
+| `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `find -delete`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
 | `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`) |
-| `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec`; main, master, develop, release labelled protected |
+| `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec` / `--mirror`; main, master, develop, release labelled protected |
 | `pi-uninstall-guard` | `bash` tool call | **Hard block** | `pi remove` / `pi uninstall` anywhere in the command |
-| `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, `sk-` API keys (OpenAI, Anthropic, LiteLLM), Slack tokens in staged content |
+| `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, `sk-` API keys (OpenAI, Anthropic, LiteLLM), Slack tokens in what the commit would hold |
 | `url-commit-guard` | `bash` tool call — `git commit` | Confirm | Broken external URLs (`https://`) in new markdown lines |
 | `relative-link-guard` | `bash` tool call — `git commit` | Confirm | Broken relative links in new markdown lines |
 
@@ -213,11 +219,12 @@ Escape cancels. In non-interactive mode, cancels by default.
 
 ### `risky-ops-guard`
 
-Fires on `bash` commands that run destructive filesystem operations. Prompts for explicit confirmation before proceeding. Commands are parsed, so `git rm -r --cached`, `grep "rm -rf"`, and heredoc text do not trigger it; `sudo`, `xargs`, `find -exec`, and `bash -c` are followed. Covered patterns:
+Fires on `bash` commands that run destructive filesystem operations. Prompts for explicit confirmation before proceeding. Commands are parsed, so `git rm -r --cached`, `grep "rm -rf"`, and heredoc text do not trigger it; `sudo`, `xargs`, `find -exec`, `trap`, function bodies, `bash -c` and `echo ... | sh` are followed. When a quote or parenthesis never closes, the guard reads the line word by word and asks if any part looks risky. Covered patterns:
 
 - `rm -rf` / `rm -r` / `rm --recursive`
+- `find ... -delete`
 - `chmod -R` (recursive permission change)
-- `chmod` with world-writable permissions (mode has write bit set for "other")
+- `chmod` with world-writable permissions (`777`, `a+w`, `o=rw`; plain `+w` follows the umask and passes)
 - `shred` (secure erase)
 - `dd of=/dev/...` (writing to a block device)
 - `mkfs` (filesystem formatting)
@@ -229,7 +236,7 @@ A flagged command goes through tiers, first match wins:
 
 Auto-allow only for a single plain `rm` of literal paths. Both allows read the raw command line, not the shell parser, so a quoting or wrapper edge case the parser gets wrong cannot turn a prompt into an allow. The parser still decides whether to ask, never whether to allow.
 
-0. **Scratch allow, no prompt.** The whole line (trimmed) must be one `rm` with known flags (`-r -R -f -v -d`, `--recursive`, `--force`, `--verbose`, `--dir`, `--one-file-system`, `--preserve-root`), an optional `--`, and absolute paths of only `A-Za-z0-9._@+/-` with no `..`. Every path must then lie strictly inside `/tmp`, `/var/tmp` or `$TMPDIR` after `realpath` (not `$XDG_RUNTIME_DIR`: live sockets; not a `$TMPDIR` inside the home directory; not a scratch root itself; not top-level system entries like `.X11-unix`, `systemd-private-*`, `tmux-*`, `ssh-*`; symlinks out of scratch still prompt). Anything else prompts: `&&`, `;`, `|`, newlines, quotes (`rm -rf "/tmp/x"`), `$`, backticks, backslashes, globs, `~`, spaces in paths, relative paths, `sudo`, `env`, `bash -c`, `xargs`. A one-line notice shows each auto-allow.
+0. **Scratch allow, no prompt.** The whole line (trimmed) must be one `rm` with known flags (`-r -R -f -v -d`, `--recursive`, `--force`, `--verbose`, `--dir`, `--one-file-system`, `--preserve-root`), an optional `--`, and absolute paths of only `A-Za-z0-9._@+/-` with no `..`. One `2>/dev/null` at the end is ignored. Every path must then lie strictly inside `/tmp`, `/var/tmp` or `$TMPDIR` after `realpath` (not `$XDG_RUNTIME_DIR`: live sockets; not a `$TMPDIR` inside the home directory; not a scratch root itself; not top-level system entries like `.X11-unix`, `systemd-private-*`, `tmux-*`, `ssh-*`; symlinks out of scratch still prompt). Anything else prompts: `&&`, `;`, `|`, newlines, quotes (`rm -rf "/tmp/x"`), `$`, backticks, backslashes, globs, `~`, spaces in paths, relative paths, `sudo`, `env`, `bash -c`, `xargs`. A one-line notice shows each auto-allow.
 1. **Never auto-allowed:** `mkfs`, `dd of=/dev/*`, `shred`, `chmod`, `truncate -s 0`, anything under `sudo`/`doas`/`su`. None is a plain `rm`, so no tier allows them and the judge never sees them.
 2. **Local-model judge, off by default.** With `ZANSHIN_GUARD_JUDGE=local`, a local llama-server (`127.0.0.1:8080`, model `qwen4-35b-a3b`) rules on the rest with a 4 s timeout (plus up to 1.5 s reading `git status`). It is only asked about the same plain `rm` line, where paths may also be relative (same characters, no `..`, not starting with `-`). Every target must resolve strictly inside the working directory (not the directory itself), no path component of a target or of the working directory may be `.git`, and the working directory must not be `/`, home or an ancestor of home. `env -C`, `cd`, `sudo`, quoting and multi-command lines never reach it. The judge can only turn a prompt into an allow; a deterministic check enforces that scope whatever the model says. Any error, timeout or unparsable reply prompts. Decisions are appended to `~/.local/state/zanshin/guard-ledger.jsonl`. Tune it with `~/bin/llm-batch node --experimental-strip-types scripts/guard-judge-eval.ts` (cases in `scripts/guard-judge-cases.jsonl`). `ZANSHIN_GUARD_JUDGE_URL`/`_MODEL` override the endpoint.
 3. **Prompt.** Every guard dialog reports the pane to [herdr](https://herdr.dev) as blocked while it is open and as working again after (only with `HERDR_ENV=1` and `HERDR_PANE_ID`). By default this goes over pi's `herdr:blocked` event, which herdr's own pi integration listens on; `ZANSHIN_HERDR_REPORT=cli` runs `herdr pane report-agent` instead, `off` disables it.
@@ -244,7 +251,7 @@ Fires on `bash` commands that terminate processes. Prompts for confirmation befo
 
 ### `git-force-push-guard`
 
-Fires on `bash` commands that force-push: `--force`, `-f` (also in clusters such as `-uf`), `--force-with-lease`, or a `+refspec`. Force-pushes rewrite history that other sessions and harvest cycles depend on — they break the repo as the truth anchor.
+Fires on `bash` commands that force-push: `--force`, `-f` (also in clusters such as `-uf`), `--force-with-lease`, a `+refspec`, or `--mirror`. A `--dry-run` passes. Force-pushes rewrite history that other sessions and harvest cycles depend on — they break the repo as the truth anchor.
 
 If the push targets a protected branch (main, master, develop, release), the guard shows the command and prompts for confirmation. Force-pushes to unprotected branches are also flagged but with lower severity.
 
@@ -252,7 +259,7 @@ If the push targets a protected branch (main, master, develop, release), the gua
 
 ### `secrets-guard`
 
-Fires on every `git commit`. Scans the full staged diff (`git diff --cached`) for credential patterns. Hard blocks — no confirm dialog — if any are found. Credentials in git history are permanent problems.
+Fires on every `git commit`. Scans what the commit would hold for credential patterns: the staged diff, the files `git commit -a` or `git commit <path>` takes from the working tree, and the files an earlier `git add` in the same command names (new files included). Hard blocks — no confirm dialog — if any are found. If git cannot show the content, it asks. Credentials in git history are permanent problems.
 
 Patterns checked (all on new `+` diff lines only):
 
@@ -270,7 +277,9 @@ Patterns checked (all on new `+` diff lines only):
 
 False positives (example values, placeholder strings) can be cleared with an obviously fake value (`your-password-here`). Comments do not clear a hit.
 
-The guard runs before the command does, so in `git add -A && git commit` the files that command stages are not scanned. Stage first, then commit, when it matters.
+The guard runs before the command does, so a file that the same command first writes and then commits is not scanned. Commit in a separate step when it matters. A path only the shell can expand (`git add "$F"`) makes it scan the whole working tree. Files that a filter encrypts on `git add` (git-crypt) look like plain text at that point; stage them in one step and commit in the next.
+
+The scan does not run anything the repository configures: no filters, external diffs, textconv, fsmonitor or hooks, and no fetching of missing objects.
 
 ---
 
