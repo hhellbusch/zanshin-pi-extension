@@ -5,12 +5,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { readdirSync } from "node:fs";
 import { PI_ONLY_GUARDS, SHARED_GUARDS, prepareCases } from "./guard-cases.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
