@@ -50,7 +50,7 @@ Place this repo at `~/.cursor/plugins/local/zanshin` (or load it from Customize)
 - Invoked behavior lives in `skills/<name>/SKILL.md` (frontmatter `name` matches the directory).
 - Shared rationale lives in `kit/` and is linked. Do not paste a second copy of a procedure into a skill.
 - Lab journal: `skills/lab-journal/SKILL.md` is the trigger. The procedure is only `kit/LAB-JOURNAL.md`.
-- A skill does not need a Pi slash command. `whats-next` and `lab-journal` are skills-only.
+- A skill does not need a Pi slash command. `lab-journal` is skills-only.
 
 ### Pi adapter
 
@@ -95,7 +95,7 @@ Registered by `extensions/zanshin.ts`. Not required for Codex or Cursor.
 | `/domain-language [term]` | Audit an established term across surfaces — evidence only; read `skills/domain-language/SKILL.md` |
 | `/kihon <domain>` | Basics / fixed forms — read `skills/kihon/SKILL.md` + `kit/kihon/` |
 | `/unslop [target]` | Cut AI tells from a draft — read `skills/unslop/SKILL.md` |
-| `/checkpoint [project]` | Append a handoff to `.planning/<project>/whats-next.md` (named project, else the only BRIEF; ask when several exist) — in flight, just completed, next step, key decision, `branch @ hash · recorded <ISO time>` |
+| `/checkpoint [handoff] [project]` | Save state to `.planning/<project>/whats-next.md` (named project, else the only BRIEF; ask when several exist) — in flight, just completed, next step, key decision, `branch @ hash · recorded <ISO time>`. With `handoff`, also what a session that starts cold needs |
 | `/push <topic>` | Push a topic onto the session stack |
 | `/pop` | Resolve current topic, return to parent |
 | `/stack` | Show the current stack |
@@ -352,7 +352,7 @@ Portable markdown files that ship under `kit/`. Any AI tool can read these direc
 
 ## Skills
 
-11 skills under `skills/` following the [AgentSkills standard](https://agentskills.io/specification). Discovered by Codex, Cursor, Claude Code, Copilot CLI, and Pi.
+10 skills under `skills/` following the [AgentSkills standard](https://agentskills.io/specification). Discovered by Codex, Cursor, Claude Code, Copilot CLI, and Pi.
 
 | Skill | Job |
 |-------|-----|
@@ -364,8 +364,7 @@ Portable markdown files that ship under `kit/`. Any AI tool can read these direc
 | `domain-language` | Term audit — cite surfaces; do not redefine |
 | `kihon` | Basics / fixed forms — shell, secrets, git, k8s, testing, lint, thin verticals |
 | `unslop` | Cut AI tells from a draft |
-| `checkpoint` | Mid-session crash-recovery snapshot |
-| `whats-next` | Full session handoff for a fresh context |
+| `checkpoint` | Quick save in mid-session, or a full handoff for a session that starts cold |
 | `lab-journal` | Trigger only — procedure is `kit/LAB-JOURNAL.md` |
 
 ### Companion skills (not bundled)

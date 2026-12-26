@@ -14,6 +14,7 @@ import {
 	resolveCheckpointArg,
 	resolvePlanningProject,
 	resolveShoshinArg,
+	splitHandoffArg,
 } from "../lib/planning-project.ts";
 import { tempDir } from "./temp-dirs.mjs";
 
@@ -61,18 +62,32 @@ test("checkpoint prompt records branch, hash, and ISO time", () => {
 		"2026-10-01T12:00:00Z",
 	);
 	const skillPath = "/opt/zanshin/skills/checkpoint/SKILL.md";
-	const message = checkpointUserMessage({
+	const save = {
 		cpFile: "/repo/.planning/alpha/whats-next.md",
 		projectName: "alpha",
 		gitState,
 		commitSubject: "save state",
 		stackState: "none",
 		skillPath,
-	});
+	};
+	const message = checkpointUserMessage({ handoff: false, ...save });
 	assert.match(message, /feature\/old @ abc1234 · recorded 2026-10-01T12:00:00Z/);
 	assert.match(message, /append -- don't replace/);
 	assert.match(message, /\/opt\/zanshin\/skills\/checkpoint\/SKILL.md/);
 	assert.equal(message.includes("mtime"), false);
+	assert.doesNotMatch(message, /handoff/i);
+	const handoff = checkpointUserMessage({ handoff: true, ...save });
+	assert.match(handoff, /^Write a Zanshin handoff to /);
+	assert.match(handoff, /feature\/old @ abc1234 · recorded 2026-10-01T12:00:00Z/);
+	assert.match(handoff, /including its handoff sections/);
+});
+
+test("the word handoff picks the depth, not the project", () => {
+	assert.deepEqual(splitHandoffArg("handoff"), { handoff: true, target: "" });
+	assert.deepEqual(splitHandoffArg(" handoff  alpha "), { handoff: true, target: "alpha" });
+	assert.deepEqual(splitHandoffArg("alpha"), { handoff: false, target: "alpha" });
+	assert.deepEqual(splitHandoffArg("handoff-tool"), { handoff: false, target: "handoff-tool" });
+	assert.deepEqual(splitHandoffArg(undefined), { handoff: false, target: "" });
 });
 
 test("checkpoint and shoshin accept a directory that has no brief", () => {

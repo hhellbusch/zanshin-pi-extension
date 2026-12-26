@@ -255,7 +255,7 @@ Session-end bookkeeping is not enough. Crashes, resets, and interruptions happen
 
 #### Continuation contract
 
-Canonical fields for the **current** checkpoint or handoff entry. Mid-session (`/checkpoint`) and close-out (`/whats-next`) share this contract; invocation and depth differ. Executable procedures: `skills/checkpoint/SKILL.md`, `skills/whats-next/SKILL.md`.
+Canonical fields for the **current** checkpoint or handoff entry. A quick save and a handoff share this contract; only the depth differs. Executable procedure: `skills/checkpoint/SKILL.md`.
 
 **Must preserve:**
 
@@ -336,7 +336,7 @@ Before writing a handoff, run shoshin:
 
 Check the stack for open threads — those belong in the handoff. Write toward continuation, not summary.
 
-Trigger: `/checkpoint` (mid-session) — or `/whats-next` / "close-out" / "write a handoff" / "I'm closing this session."
+Trigger: `/checkpoint handoff`, "write a handoff", "I'm closing this session."
 
 When the file already has content, append with a datestamp — don't replace.
 
@@ -351,7 +351,7 @@ Before a later session mutates the repository or a live environment:
 3. Refresh assumptions that depended on changed state.
 4. If something cannot be checked, **say the uncertainty** — don’t silently treat the handoff as current.
 
-**Executable entry point (skills-only and Pi):** `/shoshin` step “Resume revalidation”. This section is the full rationale. `/checkpoint` and `/whats-next` **save** comparison fields (branch, short hash, UTC ISO time); they do not run the check. Name the project when more than one `BRIEF.md` exists — the newest brief is not the active project. Pi’s `/checkpoint` prompt includes the comparison line; skills-only reads `skills/checkpoint/SKILL.md` and `skills/whats-next/SKILL.md`.
+**Executable entry point (skills-only and Pi):** `/shoshin` step “Resume revalidation”. This section is the full rationale. `/checkpoint` **saves** the comparison fields (branch, short hash, UTC ISO time); it does not run the check. Name the project when more than one `BRIEF.md` exists — the newest brief is not the active project. Pi’s `/checkpoint` prompt includes the comparison line; skills-only reads `skills/checkpoint/SKILL.md`.
 
 #### Recovery
 

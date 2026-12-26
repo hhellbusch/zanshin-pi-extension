@@ -207,7 +207,7 @@ if (new Set(versions.values()).size > 1) {
 // Skill descriptions are always-on context in Claude Code and Codex. Hold the line:
 // lower these numbers when descriptions get shorter; never raise them without an eval.
 const DESC_MAX = 300;
-const DESC_TOTAL_MAX = 2600;
+const DESC_TOTAL_MAX = 2400;
 let descTotal = 0;
 for (const skill of skills) {
   const fm = (read(`skills/${skill}/SKILL.md`).match(/^---\r?\n([\s\S]*?)\r?\n---/) || [])[1] || "";

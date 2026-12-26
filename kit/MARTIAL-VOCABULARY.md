@@ -105,7 +105,7 @@ Second-order thinking: and then what? Follow consequence chains until the go/no-
 |------|--------|
 | Ship thin / don’t overbuild | craft + JBGE + YAGNI + work→right→fast |
 | Leave neighborhood better (≤5 min) | craft Leave It Better — English primary; **kaizen** is the gloss (below) |
-| Recover mid-flight | `/checkpoint`, `/whats-next` |
+| Recover mid-flight | `/checkpoint` |
 | Writing defaults | `STYLE.md` |
 
 Don’t invent martial names for these unless a gap appears that plain language can’t hold. Near-kit Japanese that isn’t dojo (omakase, kaizen) still stays light — alias, not a new skill.

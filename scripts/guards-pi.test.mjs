@@ -310,6 +310,26 @@ test("session start restores the stack and shows the guard count, without a toas
 	assert.match(calls.notify[0], /1\. auth/);
 });
 
+test("/checkpoint handoff <project> asks for a handoff in that project", async () => {
+	const { dir, git } = repo();
+	writeFileSync(join(dir, "a.txt"), "a\n");
+	git("add", "a.txt");
+	git("commit", "-q", "-m", "first subject");
+	for (const name of ["alpha", "beta"]) {
+		mkdirSync(join(dir, ".planning", name), { recursive: true });
+		writeFileSync(join(dir, ".planning", name, "BRIEF.md"), `# ${name}\n`);
+	}
+	const { ctx } = fakeCtx(dir);
+	await commands.checkpoint.handler("handoff alpha", ctx);
+	const handoff = sent.at(-1).content;
+	assert.ok(handoff.startsWith(`Write a Zanshin handoff to \`${join(dir, ".planning", "alpha", "whats-next.md")}\``), handoff);
+	assert.match(handoff, /`main @ [0-9a-f]+ · recorded [^`]+Z` — first subject/);
+	await commands.checkpoint.handler("alpha", ctx);
+	assert.match(sent.at(-1).content, /^Write a Zanshin checkpoint to /);
+	await commands.checkpoint.handler("handoff", ctx);
+	assert.match(sent.at(-1).content, /More than one project has a BRIEF\.md \(alpha, beta\)/);
+});
+
 test("zanshin adds a prompt section instead of replacing the system prompt", async () => {
 	const event = {
 		type: "before_agent_start",

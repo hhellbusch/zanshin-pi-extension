@@ -20,6 +20,7 @@ import {
 	parseGitResume,
 	resolveCheckpointArg,
 	resolveShoshinArg,
+	splitHandoffArg,
 } from "../lib/planning-project.js";
 
 const extensionDir = dirname(fileURLToPath(import.meta.url));
@@ -185,11 +186,12 @@ export default function (pi: ExtensionAPI) {
 	// - /checkpoint -
 
 	pi.registerCommand("checkpoint", {
-		description: "Write a Zanshin checkpoint to project-scoped whats-next.md",
+		description: "Save state to project-scoped whats-next.md (`handoff` first: for a session that starts cold)",
 		handler: async (args, ctx) => {
 			await ctx.waitForIdle();
 
-			const resolved = resolveCheckpointArg(ctx.cwd, args?.trim());
+			const { handoff, target } = splitHandoffArg(args);
+			const resolved = resolveCheckpointArg(ctx.cwd, target);
 			if (resolved.status === "framing") {
 				prompt("Name a project: `/checkpoint <project>`. Do not write a handoff from a prose target.");
 				return;
@@ -241,6 +243,7 @@ export default function (pi: ExtensionAPI) {
 
 			prompt(
 				checkpointUserMessage({
+					handoff,
 					cpFile,
 					projectName: resolved.name,
 					gitState,
