@@ -8,7 +8,8 @@
  *   - rm -rf / rm -fr / rm -r -f / rm --recursive --force (any target)
  *   - rm -r (recursive without force -- still destructive)
  *   - chmod -R (recursive permission change)
- *   - chmod 777 / chmod 666 (world-writable grants)
+ *   - find -delete
+ *   - chmod 777 / chmod 666 / chmod a+w (world-writable grants)
  *   - shred (secure file erasure)
  *   - dd writing to a block device (dd of=/dev/...)
  *   - mkfs (filesystem formatting)
@@ -27,10 +28,11 @@
  *   Tier 0, deterministic allow, no prompt. The whole line, trimmed, is one
  *   `rm` with known flags (-r -R -f -v -d, --recursive, --force, ...), an
  *   optional `--`, and absolute paths made only of [A-Za-z0-9._@+/-] with no
- *   `..` component. Every path must then lie strictly inside a scratch root
- *   after realpath. Scratch roots (SCRATCH_ROOTS in lib/shell-command.ts):
- *   /tmp, /var/tmp, $TMPDIR ($XDG_RUNTIME_DIR is not one: live sockets; neither
- *   is a $TMPDIR inside the home directory). Still asked: a scratch root itself,
+ *   `..` component; one `2>/dev/null` at the end is ignored. Every path must
+ *   then lie strictly inside a scratch root after realpath. Scratch roots
+ *   (SCRATCH_ROOTS in lib/shell-command.ts): /tmp, /var/tmp, $TMPDIR
+ *   ($XDG_RUNTIME_DIR is not one: live sockets; neither is a $TMPDIR inside
+ *   the home directory). Still asked: a scratch root itself,
  *   top-level system entries (.X11-unix, systemd-private-*, tmux-*, ssh-*),
  *   symlinks that leave scratch, and every line with anything else in it: more
  *   than one command, `;` `&` `|`, quotes, `$`, backticks, backslashes, globs,

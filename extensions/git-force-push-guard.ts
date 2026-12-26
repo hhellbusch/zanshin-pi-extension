@@ -13,9 +13,10 @@
  *   - git push --force / -f / short-flag clusters such as -uf
  *   - git push --force-with-lease[=<ref>]
  *   - git push <remote> +<refspec>
+ *   - git push --mirror
  *
  * Not intercepted:
- *   - Plain pushes and pull --rebase
+ *   - Plain pushes, --dry-run, and pull --rebase
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";

@@ -10,13 +10,15 @@
  * This is not a shell. There is no globbing, expansion or alias handling.
  * It errs toward finding commands: $(...), backticks, process substitution,
  * `bash -c "..."`, `eval`, heredocs and here-strings fed to a shell, `xargs`,
- * `find -exec` and wrappers such as sudo/env/timeout are followed. Text piped
- * into a shell (`curl ... | bash`) and commands run on other hosts (ssh) are not.
+ * `find -exec`, `trap`, function bodies, `echo`/`printf`/heredoc text piped
+ * into a shell, and wrappers such as sudo/env/timeout are followed. Downloads
+ * piped into a shell (`curl ... | bash`), script files and commands run on
+ * other hosts (ssh) are not.
  *
- * Fail closed: when a wrapper option is not one it knows (`sudo -Eu root`,
- * `env -S "..."`, `xargs --max-args 1`) or `coproc` is used, the detectors
- * also try the guard at every word of that command, quotes ignored, as the
- * old regex guards did.
+ * Fail closed: when a wrapper option is not one it knows (`env -S "..."`),
+ * `coproc` is used, or a quote or parenthesis never closes (so the text was
+ * misread somewhere), the detectors also try the guard at every word of that
+ * command, quotes ignored, as the old regex guards did.
  *
  * No relative imports here, so tests can load this file with plain
  * `node --experimental-strip-types`.
@@ -30,44 +32,141 @@ export type Argv = string[];
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const KEYWORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"]);
+/** Text the shell fills in at run time: not knowable here. */
+const EXPANSION = /[$`]/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /**
- * Commands that run another command, mapped to their options that take a
- * separate value. Any other option makes the reading unsure (see unwrapped).
- * env -S is left out on purpose: its value is a command line.
+ * Commands that run another command, and the options that can stand between.
+ * Short options are letters, long ones names; `valued` ones take a value,
+ * attached or as the next word. Any other option makes the reading unsure
+ * (see unwrapped). env -S is left out on purpose: its value is a command line.
  */
-const WRAPPERS = new Map<string, string[]>(Object.entries({
-	sudo: ["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"],
-	doas: ["-u", "-C"],
-	env: ["-u", "-C"],
-	nice: ["-n"],
-	ionice: ["-c", "-n", "-p"],
-	nohup: [],
-	setsid: [],
-	command: [],
-	builtin: [],
-	exec: ["-a"],
-	time: ["-f", "-o"],
-	stdbuf: ["-i", "-o", "-e"],
-	timeout: ["-s", "-k", "--signal", "--kill-after"],
-	xargs: ["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"],
+interface WrapperOptions {
+	flags?: string;
+	valued?: string;
+	longFlags?: string[];
+	longValued?: string[];
+}
+const WRAPPERS = new Map<string, WrapperOptions>(Object.entries({
+	sudo: {
+		flags: "AbBEHiKklnPsSvV",
+		valued: "ughpCDrtUTR",
+		longFlags: ["askpass", "background", "preserve-env", "set-home", "login", "non-interactive", "preserve-groups", "stdin", "shell", "reset-timestamp"],
+		longValued: ["user", "group", "host", "prompt", "close-from", "chdir", "role", "type", "other-user", "command-timeout", "chroot"],
+	},
+	doas: { flags: "nsL", valued: "uCa" },
+	env: { flags: "i0v", valued: "uC", longFlags: ["ignore-environment", "null", "debug"], longValued: ["unset", "chdir"] },
+	nice: { valued: "n", longValued: ["adjustment"] },
+	ionice: { flags: "t", valued: "cnp", longFlags: ["ignore"], longValued: ["class", "classdata"] },
+	nohup: {},
+	setsid: { flags: "cfw", longFlags: ["ctty", "fork", "wait"] },
+	command: { flags: "p" },
+	builtin: {},
+	exec: { flags: "cl", valued: "a" },
+	time: { flags: "apqv", valued: "fo", longFlags: ["append", "portability", "quiet", "verbose"], longValued: ["format", "output"] },
+	stdbuf: { valued: "ioe", longValued: ["input", "output", "error"] },
+	timeout: { flags: "v", valued: "sk", longFlags: ["foreground", "preserve-status", "verbose"], longValued: ["signal", "kill-after"] },
+	xargs: {
+		flags: "0rtpxo",
+		valued: "adEILnPs",
+		longFlags: ["null", "no-run-if-empty", "verbose", "interactive", "exit", "open-tty", "replace"],
+		longValued: ["arg-file", "delimiter", "max-args", "max-procs", "max-chars", "process-slot-var"],
+	},
 }));
+
+/** How a wrapper reads one option word: does the next word belong to it, and is that certain? */
+function wrapperOption(opt: string, known: WrapperOptions): { takesNext: boolean; sure: boolean } {
+	if (opt.startsWith("--")) {
+		const [name, value] = opt.slice(2).split(/=(.*)/s);
+		if (known.longFlags?.includes(name)) return { takesNext: false, sure: true };
+		if (known.longValued?.includes(name)) return { takesNext: value === undefined, sure: true };
+		return { takesNext: false, sure: false };
+	}
+	for (let k = 1; k < opt.length; k++) {
+		if (known.valued?.includes(opt[k])) return { takesNext: k === opt.length - 1, sure: true };
+		if (!known.flags?.includes(opt[k])) return { takesNext: false, sure: false };
+	}
+	return { takesNext: false, sure: opt.length > 1 };
+}
 
 const base = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
 
 // -- Tokenizer -----------------------------------------------------------------
 
-/** Index of the `)` matching the `(` at `open`, skipping quoted text. */
+/**
+ * Index of the `'` closing the single quote at `open`. Inside $'...' (`ansi`)
+ * a backslash quotes the next character.
+ */
+function closeSingle(s: string, open: number, ansi: boolean): number {
+	for (let i = open + 1; i < s.length; i++) {
+		if (ansi && s[i] === "\\") i++;
+		else if (s[i] === "'") return i;
+	}
+	return s.length;
+}
+
+interface HeredocStart {
+	delim: string;
+	stripTabs: boolean;
+	/** Index after the delimiter word. */
+	end: number;
+}
+
+/** The heredoc whose `<<` is at `at`, or null (`<<<`, or no delimiter). */
+function heredocAt(s: string, at: number): HeredocStart | null {
+	const m = /<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s'"\\;&|<>()])+)/y;
+	m.lastIndex = at;
+	const hit = m.exec(s);
+	if (!hit) return null;
+	return { delim: hit[2].replace(/\\(.)|['"]/g, "$1"), stripTabs: hit[1] === "-", end: m.lastIndex };
+}
+
+/**
+ * Index of the last character of the heredoc bodies that start after the
+ * newline at `nl`, inside $(...). Their text is data: a quote or parenthesis
+ * there closes nothing. bash also ends a body at `EOF)`. A body whose
+ * delimiter never comes is not skipped, so nothing hides behind a `<<` that
+ * was no heredoc (`$((1<<2))`).
+ */
+function skipHeredocs(s: string, nl: number, docs: HeredocStart[]): number {
+	let next = nl + 1;
+	for (const { delim, stripTabs } of docs) {
+		for (let at = next; at < s.length; ) {
+			const eol = s.indexOf("\n", at);
+			const end = eol < 0 ? s.length : eol;
+			const line = s.slice(at, end);
+			const tabs = stripTabs ? line.length - line.replace(/^\t+/, "").length : 0;
+			if (line.slice(tabs) === delim) {
+				next = end + 1;
+				break;
+			}
+			if (line.startsWith(delim, tabs) && /^[ \t]*\)/.test(line.slice(tabs + delim.length))) return at + tabs + delim.length - 1;
+			at = end + 1;
+		}
+	}
+	return next - 1;
+}
+
+/** Index of the `)` matching the `(` at `open`, skipping quoted text, comments and heredoc bodies. */
 function closeParen(s: string, open: number): number {
 	let depth = 0;
+	const docs: HeredocStart[] = [];
 	for (let i = open; i < s.length; i++) {
 		const c = s[i];
 		if (c === "\\") i++;
-		else if (c === "'") {
-			const end = s.indexOf("'", i + 1);
-			i = end < 0 ? s.length : end;
-		} else if (c === '"') i = closeQuote(s, i);
+		else if (c === "$" && s[i + 1] === "'") i = closeSingle(s, i + 1, true);
+		else if (c === "'") i = closeSingle(s, i, false);
+		else if (c === '"') i = closeQuote(s, i);
+		else if (c === "#" && /[\s;&|(]/.test(s[i - 1] ?? " ")) {
+			const eol = s.indexOf("\n", i);
+			i = (eol < 0 ? s.length : eol) - 1;
+		} else if (c === "<" && s.startsWith("<<<", i)) i += 2;
+		else if (c === "<" && s[i + 1] === "<") {
+			const doc = heredocAt(s, i);
+			if (doc) docs.push(doc);
+			i = doc ? doc.end - 1 : i + 1;
+		} else if (c === "\n" && docs.length > 0) i = skipHeredocs(s, i, docs.splice(0));
 		else if (c === "(") depth++;
 		else if (c === ")" && --depth === 0) return i;
 	}
@@ -119,11 +218,21 @@ function substitutionsIn(s: string, into: string[]): void {
 interface Heredoc {
 	delim: string;
 	stripTabs: boolean;
+	/** A quoted delimiter makes the body plain text; otherwise its substitutions run. */
+	quoted: boolean;
 	owner: Argv;
 }
 
-/** Heredoc and here-string text is read as a script when any word of its command is a shell. */
-const feedsShell = (owner: Argv): boolean => owner.some((w) => SHELLS.has(base(w)));
+/** Pipelines: the command a command reads from, and the one it writes to. */
+const PIPED_FROM = new WeakMap<Argv, Argv>();
+const PIPED_TO = new WeakMap<Argv, Argv>();
+
+/** Heredoc and here-string text is read as a script when any word of its command, or a command further down the pipe, is a shell. */
+function feedsShell(owner: Argv): boolean {
+	if (owner.some((w) => SHELLS.has(base(w)))) return true;
+	for (let to = PIPED_TO.get(owner); to; to = PIPED_TO.get(to)) if (SHELLS.has(base(unwrap(to)[0] ?? ""))) return true;
+	return false;
+}
 
 /**
  * Commands that run in a subshell (parentheses, substitutions, scripts fed to
@@ -133,9 +242,10 @@ const SUBSHELL = new WeakSet<Argv>();
 
 /**
  * Split a command line into simple commands. Nested commands (substitutions,
- * heredoc scripts) follow the command that contains them.
+ * heredoc scripts) follow the command that contains them. `reading.open` is
+ * set when a quote or parenthesis never closes: a syntax error, or misread.
  */
-export function splitCommands(line: string): Argv[] {
+export function splitCommands(line: string, reading: { open?: boolean } = {}): Argv[] {
 	const out: Argv[] = [];
 	const nested: string[] = [];
 	const heredocs: Heredoc[] = [];
@@ -143,7 +253,10 @@ export function splitCommands(line: string): Argv[] {
 	let argv: Argv = [];
 	let word = "";
 	let inWord = false;
+	let quoted = false; // any part of the current word is quoted
 	let depth = 0; // ( ) nesting
+	let last: Argv | undefined; // the command that just ended
+	let pipedFrom: Argv | undefined; // set between `|` and the next command
 	// What the next completed word is: an argument, a redirect target (dropped), a here-string, or a heredoc delimiter.
 	let next: "arg" | "redirect" | "herestring" | "heredoc" | "heredoc-strip" = "arg";
 
@@ -152,14 +265,20 @@ export function splitCommands(line: string): Argv[] {
 		if (next === "arg") argv.push(word);
 		else if (next === "herestring") hereStrings.push(word);
 		else if (next !== "redirect") {
-			heredocs.push({ delim: word, stripTabs: next === "heredoc-strip", owner: argv });
+			heredocs.push({ delim: word, stripTabs: next === "heredoc-strip", quoted, owner: argv });
 		}
 		next = "arg";
 		word = "";
 		inWord = false;
+		quoted = false;
+	};
+	/** The closing index a scan found; past the end means it never closed. */
+	const closed = (end: number): number => {
+		if (end >= line.length) reading.open = true;
+		return end;
 	};
 	const subshell = (body: string) => {
-		for (const cmd of splitCommands(body)) {
+		for (const cmd of splitCommands(body, reading)) {
 			SUBSHELL.add(cmd);
 			out.push(cmd);
 		}
@@ -172,6 +291,12 @@ export function splitCommands(line: string): Argv[] {
 		if (argv.length > 0) {
 			if (depth !== 0) SUBSHELL.add(argv);
 			out.push(argv);
+			if (pipedFrom) {
+				PIPED_FROM.set(argv, pipedFrom);
+				PIPED_TO.set(pipedFrom, argv);
+			}
+			pipedFrom = undefined;
+			last = argv;
 		}
 		argv = [];
 		for (const body of nested.splice(0)) subshell(body);
@@ -190,6 +315,11 @@ export function splitCommands(line: string): Argv[] {
 				body.push(text);
 			}
 			if (feedsShell(doc.owner)) subshell(body.join("\n"));
+			else if (!doc.quoted) {
+				const scripts: string[] = [];
+				substitutionsIn(body.join("\n"), scripts);
+				scripts.forEach(subshell);
+			}
 		}
 		return pos - 1;
 	};
@@ -201,33 +331,33 @@ export function splitCommands(line: string): Argv[] {
 			if (after !== "\n" && after !== undefined) {
 				word += after;
 				inWord = true;
+				quoted = true;
 			}
 			i++;
 		} else if (c === "'" || (c === "$" && after === "'")) {
 			const open = c === "'" ? i : i + 1;
-			let end = line.indexOf("'", open + 1);
-			// $'...' allows \' inside
-			while (c === "$" && end > 0 && line[end - 1] === "\\") end = line.indexOf("'", end + 1);
-			if (end < 0) end = line.length;
+			const end = closed(closeSingle(line, open, c === "$"));
 			word += line.slice(open + 1, end);
 			inWord = true;
+			quoted = true;
 			i = end;
 		} else if (c === '"') {
-			const end = closeQuote(line, i);
+			const end = closed(closeQuote(line, i));
 			const body = line.slice(i + 1, end);
 			word += body.replace(/\\(["\\$`])/g, "$1");
 			substitutionsIn(body, nested);
 			inWord = true;
+			quoted = true;
 			i = end;
 		} else if (c === "`") {
-			const end = closeBacktick(line, i);
+			const end = closed(closeBacktick(line, i));
 			nested.push(backtickBody(line, i, end));
 			word += line.slice(i, end + 1);
 			inWord = true;
 			i = end;
 		} else if (after === "(" && (c === "$" || c === "<" || c === ">")) {
 			// $(...), <(...), >(...) also mid-word (x=<(cmd)); $(( )) too, see substitutionsIn
-			const end = closeParen(line, i + 1);
+			const end = closed(closeParen(line, i + 1));
 			nested.push(line.slice(i + 2, end));
 			word += line.slice(i, end + 1);
 			inWord = true;
@@ -244,6 +374,8 @@ export function splitCommands(line: string): Argv[] {
 			endCommand();
 			if (c === "(") depth++;
 			else if (c === ")") depth--;
+			else if (c === "|" && after === "|") i++;
+			else if (c === "|") pipedFrom = last;
 		} else if (c === ">" || c === "<" || c === "&") {
 			// A bare fd number before the operator (2>, 1>&2) is not an argument.
 			if (inWord && /^\d+$/.test(word)) {
@@ -278,27 +410,32 @@ export function splitCommands(line: string): Argv[] {
 }
 
 /**
- * Strip leading assignments, shell keywords and wrapper commands (sudo, env,
- * xargs, ...). `sure` is false when a wrapper option is not a known one (it
- * may take a value, so the command could start later) or `coproc` is used.
+ * Strip leading assignments, shell keywords, `function NAME` and wrapper
+ * commands (sudo, env, xargs, ...). `sure` is false when a wrapper option is
+ * not a known one (it may take a value, so the command could start later) or
+ * `coproc` is used.
  */
 function unwrapped(argv: Argv): { cmd: Argv; sure: boolean } {
 	let i = 0;
 	let sure = true;
 	for (;;) {
-		while (i < argv.length && (KEYWORDS.has(argv[i]) || argv[i] === "coproc" || ASSIGNMENT.test(argv[i]))) {
-			if (argv[i++] === "coproc") sure = false; // `coproc NAME { ...; }`
+		for (; i < argv.length; i++) {
+			if (argv[i] === "coproc") sure = false; // `coproc NAME { ...; }`
+			else if (argv[i] === "function") i++; // and its name
+			else if (!KEYWORDS.has(argv[i]) && !ASSIGNMENT.test(argv[i])) break;
 		}
 		const name = base(argv[i] ?? "");
-		const valued = WRAPPERS.get(name);
-		if (!valued) return { cmd: argv.slice(i), sure };
+		const known = WRAPPERS.get(name);
+		if (!known) return { cmd: argv.slice(i), sure };
 		if (name === "command" && /^-[vV]$/.test(argv[i + 1] ?? "")) return { cmd: [], sure }; // a lookup, not a run
 		i++;
 		while (i < argv.length && argv[i].startsWith("-")) {
 			const opt = argv[i++];
 			if (opt === "--") break;
-			if (valued.includes(opt)) i++;
-			else sure = false;
+			if (name === "env" && opt === "-") continue; // same as -i
+			const read = wrapperOption(opt, known);
+			if (read.takesNext) i++;
+			if (!read.sure) sure = false;
 		}
 		if (name === "timeout") i++; // the duration operand
 	}
@@ -309,20 +446,53 @@ export function unwrap(argv: Argv): Argv {
 	return unwrapped(argv).cmd;
 }
 
+/** Command names a detector or gitCalls looks for. looseCommands reads no other word as a command. */
+const LOOKED_FOR = /^(?:rm|chmod|shred|dd|mkfs(?:\..*)?|truncate|find|pkill|killall|fuser|kill|git|pi|cd|pushd)$/;
+/** Stands in for commands past LOOSE_LIMIT; riskyOpLabel asks about it. */
+const TOO_LONG = "(too long to check)";
+/** Most words looseCommands copies for one text. The work is quadratic without it. */
+const LOOSE_LIMIT = 200_000;
+
 /** Every word position of `text` as a possible command, quotes ignored: the fallback for unsure segments. */
 function looseCommands(text: string): Argv[] {
 	const out: Argv[] = [];
+	let copied = 0;
 	for (const part of text.split(/[;&|()<>`\n]/)) {
 		const words = part.split(/[\s'"\\]+/).filter(Boolean);
-		words.forEach((_, k) => out.push(words.slice(k)));
+		for (let k = 0; k < words.length; k++) {
+			if (!LOOKED_FOR.test(base(words[k]))) continue;
+			copied += words.length - k;
+			if (copied > LOOSE_LIMIT) return [...out, [TOO_LONG]];
+			out.push(words.slice(k));
+		}
 	}
 	return out;
+}
+
+/** A shell with no script operand runs its standard input. */
+const runsStdin = (cmd: Argv): boolean =>
+	SHELLS.has(base(cmd[0] ?? "")) && (cmd.includes("-s") || cmd.slice(1).every((a) => a.startsWith("-")));
+
+/** What `echo` or `printf` further up the pipe feeds to the shell `argv`, as scripts. */
+function pipedScripts(argv: Argv): string[] {
+	const scripts: string[] = [];
+	for (let from = PIPED_FROM.get(argv); from; from = PIPED_FROM.get(from)) {
+		const cmd = unwrap(from);
+		if (runsStdin(cmd)) break; // that shell ran it, and is checked itself
+		// joined with newlines for printf, so each argument is read as a line of its own
+		if (base(cmd[0] ?? "") === "echo") scripts.push(cmd.slice(1).join(" ").replace(/\\n/g, "\n"));
+		else if (base(cmd[0] ?? "") === "printf") scripts.push(cmd.slice(1).join("\n").replace(/\\n/g, "\n"));
+	}
+	return scripts;
 }
 
 /** One simple command from splitCommands: its unwrapped form to `out`, the fallback reading to `unsure` if needed. */
 function addSegment(argv: Argv, out: Argv[], depth: number, unsure?: Argv[]): void {
 	const { cmd, sure } = unwrapped(argv);
 	addCommand(cmd, out, depth, unsure);
+	if (depth < 4 && runsStdin(cmd)) {
+		for (const script of pipedScripts(argv)) out.push(...commandsIn(script, depth + 1, unsure));
+	}
 	if (!sure) unsure?.push(...looseCommands(argv.join(" ")));
 }
 
@@ -343,6 +513,9 @@ function addCommand(cmd: Argv, out: Argv[], depth: number, unsure?: Argv[]): voi
 		const args = cmd.slice(1);
 		if (args[0] === "--") args.shift();
 		out.push(...commandsIn(args.join(" "), depth + 1, unsure));
+	} else if (name === "trap") {
+		const args = cmd[1] === "--" ? cmd.slice(2) : cmd.slice(1);
+		if (args.length > 1 && !args[0].startsWith("-")) out.push(...commandsIn(args[0], depth + 1, unsure));
 	} else if (name === "find") {
 		cmd.forEach((a, k) => {
 			if (!/^-(?:exec|execdir|ok|okdir)$/.test(a)) return;
@@ -359,7 +532,9 @@ function addCommand(cmd: Argv, out: Argv[], depth: number, unsure?: Argv[]): voi
  */
 export function commandsIn(line: string, depth = 0, unsure?: Argv[]): Argv[] {
 	const out: Argv[] = [];
-	for (const argv of splitCommands(line)) addSegment(argv, out, depth, unsure);
+	const reading: { open?: boolean } = {};
+	for (const argv of splitCommands(line, reading)) addSegment(argv, out, depth, unsure);
+	if (reading.open) unsure?.push(...looseCommands(line));
 	return out;
 }
 
@@ -397,6 +572,18 @@ function gitSubcommand(cmd: Argv): number {
 	return -1;
 }
 
+/** `git push` options that take the next word as their value. */
+const PUSH_VALUED = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
+
+/** `git push -n`: shows what would happen and sends nothing. */
+function isDryRun(args: Argv): boolean {
+	const end = args.indexOf("--");
+	const opts = (end < 0 ? args : args.slice(0, end)).filter(
+		(_, k) => !PUSH_VALUED.has(args[k - 1]) && !/^-[A-Za-z]*o$/.test(args[k - 1] ?? ""),
+	);
+	return opts.some((a) => a === "--dry-run" || /^-[A-Za-np-z]*n/.test(a)) && !opts.includes("--no-dry-run");
+}
+
 const PROTECTED_BRANCH = /^(?:main|master|develop|release(?:[/-].*)?)$/;
 
 /** git-force-push-guard: label for a force push, or null. */
@@ -407,6 +594,8 @@ export function forcePushLabel(cmd: Argv): string | null {
 	const operands = args.filter((a) => !a.startsWith("-"));
 	// the first operand is the remote, unless --repo names it
 	const refspecs = args.some((a) => a === "--repo" || a.startsWith("--repo=")) ? operands : operands.slice(1);
+	if (isDryRun(args)) return null;
+	if (args.includes("--mirror")) return "git push --mirror (overwrites and deletes branches on the remote)";
 	const force =
 		args.some((a) => a === "--force" || a.startsWith("--force-with-lease") || /^-[A-Za-z]*f[A-Za-z]*$/.test(a)) ||
 		refspecs.some((r) => r.startsWith("+"));
@@ -424,45 +613,144 @@ export function detectForcePush(line: string): string | null {
 	return firstLabel(line, forcePushLabel);
 }
 
+interface GitCall {
+	/** Where it may run; more than one when that is unclear. */
+	dirs: string[];
+	sub: string;
+	args: Argv;
+}
+
 /**
- * secrets/url/relative-link guards: directories where `line` runs
- * `git commit`, resolved from `cwd`. Follows `git -C <dir>` and an earlier
- * `cd <dir>`. `cd -`, and a cd that may not persist (in a subshell, wrapped,
- * or read by the fallback), add a directory instead of replacing the current
- * one. Other ways of changing directory are not tracked.
+ * Every git call in `line`, in order, with the directory it runs in. Follows
+ * `git -C <dir>` and an earlier `cd <dir>`. `cd -`, a cd that may not persist
+ * (in a subshell, wrapped, or read by the fallback), and a directory only the
+ * shell can work out (`cd "$(...)"`, `git -C "$D"`) add a directory instead of
+ * replacing the current one. Other ways of changing directory are not tracked.
  */
-export function gitCommitDirs(line: string, cwd: string): string[] {
-	const dirs = new Set<string>();
+function gitCalls(line: string, cwd: string): GitCall[] {
+	const calls: GitCall[] = [];
+	const reading: { open?: boolean } = {};
 	let here = [cwd];
 	let prev: string[] | undefined; // OLDPWD, once the line has changed directory
-	for (const argv of splitCommands(line)) {
+	const read = (cmd: Argv, moves: boolean) => {
+		const name = base(cmd[0]);
+		if (name === "cd" || name === "pushd") {
+			const to = cmd.slice(1).find((a) => a === "-" || !a.startsWith("-"));
+			const moved =
+				to === "-" ? prev : here.map((h) => (to === undefined ? homedir() : resolve(h, to.replace(/^~(?=\/|$)/, homedir()))));
+			if (!moved) return;
+			if (moves && to !== "-" && !EXPANSION.test(to ?? "")) [prev, here] = [here, moved];
+			else here = [...new Set([...here, ...moved])];
+			return;
+		}
+		const sub = gitSubcommand(cmd);
+		if (sub < 0) return;
+		let dirs = here;
+		for (let j = 1; j < sub; j++) {
+			if (cmd[j] !== "-C" || cmd[j + 1] === undefined) continue;
+			const to = cmd[++j];
+			const moved = dirs.map((d) => resolve(d, to));
+			dirs = EXPANSION.test(to) ? [...new Set([...dirs, ...moved])] : moved;
+		}
+		calls.push({ dirs, sub: cmd[sub], args: cmd.slice(sub + 1) });
+	};
+	for (const argv of splitCommands(line, reading)) {
 		const lead = argv.find((w) => !KEYWORDS.has(w) && !ASSIGNMENT.test(w));
 		const direct = !SUBSHELL.has(argv) && (lead === "cd" || lead === "pushd");
 		const unsure: Argv[] = [];
 		const cmds: Argv[] = [];
 		addSegment(argv, cmds, 0, unsure);
-		[...cmds, ...unsure].forEach((cmd, k) => {
-			const name = base(cmd[0]);
-			if (name === "cd" || name === "pushd") {
-				const to = cmd.slice(1).find((a) => a === "-" || !a.startsWith("-"));
-				const moved =
-					to === "-" ? prev : here.map((h) => (to === undefined ? homedir() : resolve(h, to.replace(/^~(?=\/|$)/, homedir()))));
-				if (!moved) return;
-				if (direct && k === 0 && to !== "-") [prev, here] = [here, moved];
-				else here = [...new Set([...here, ...moved])];
-				return;
-			}
-			const sub = gitSubcommand(cmd);
-			if (sub < 0 || cmd[sub] !== "commit") return;
-			for (let dir of here) {
-				for (let j = 1; j < sub; j++) {
-					if (cmd[j] === "-C" && cmd[j + 1] !== undefined) dir = resolve(dir, cmd[++j]);
-				}
-				dirs.add(dir);
-			}
-		});
+		[...cmds, ...unsure].forEach((cmd, k) => read(cmd, direct && k === 0));
 	}
-	return [...dirs];
+	if (reading.open) for (const cmd of looseCommands(line)) read(cmd, false);
+	return calls;
+}
+
+/** url/relative-link guards: directories where `line` runs `git commit`, resolved from `cwd` (see gitCalls). */
+export function gitCommitDirs(line: string, cwd: string): string[] {
+	return [...new Set(gitCalls(line, cwd).filter((c) => c.sub === "commit").flatMap((c) => c.dirs))];
+}
+
+/** One place secrets-guard has to look before a commit. */
+export interface CommitScan {
+	dir: string;
+	/** Working-tree files the command will add, as git pathspecs. Absent: what is staged already. */
+	paths?: string[];
+	/** Also files git does not track yet; "ignored" includes ignored ones (`git add -f`). */
+	untracked?: "unignored" | "ignored";
+}
+
+/** The whole working tree, from any directory in it. */
+const WHOLE_TREE = ":/";
+/** `git commit` short options that take a value; -u and -S take one only attached. */
+const COMMIT_VALUED = "mFCct";
+const COMMIT_VALUED_LONG = new Set([
+	"--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer",
+]);
+
+/** Pathspecs git will see for `words`. One that only the shell can expand becomes the whole tree. */
+const pathspecs = (words: Argv): string[] => (words.some((w) => EXPANSION.test(w) || /^~|\{/.test(w)) ? [WHOLE_TREE] : words);
+
+/** What `git add` stages from the working tree. */
+function addScan(args: Argv): Omit<CommitScan, "dir"> {
+	const end = args.indexOf("--");
+	const opts = (end < 0 ? args : args.slice(0, end)).filter((a) => a.startsWith("-"));
+	const words = [...(end < 0 ? args : args.slice(0, end)).filter((a) => !a.startsWith("-")), ...(end < 0 ? [] : args.slice(end + 1))];
+	const has = (short: string, long: string) => opts.some((a) => a === long || (/^-[A-Za-z]+$/.test(a) && a.includes(short)));
+	// no path: -A, -u, or paths from a file or xargs
+	const paths = words.length > 0 && !opts.some((a) => a.startsWith("--pathspec-from-file")) ? pathspecs(words) : [WHOLE_TREE];
+	if (has("u", "--update")) return { paths };
+	return { paths, untracked: has("f", "--force") ? "ignored" : "unignored" };
+}
+
+/** What `git commit` takes from the working tree by itself: -a, or named paths. Null for a plain commit. */
+function commitScan(args: Argv): Omit<CommitScan, "dir"> | null {
+	const words: string[] = [];
+	for (let k = 0; k < args.length; k++) {
+		const a = args[k];
+		if (a === "--") {
+			words.push(...args.slice(k + 1));
+			break;
+		}
+		if (/^--(?:all|patch|interactive|pathspec-from-file(?:=.*)?)$/.test(a)) return { paths: [WHOLE_TREE] };
+		if (COMMIT_VALUED_LONG.has(a)) k++;
+		else if (/^-[A-Za-z]/.test(a)) {
+			for (let j = 1; j < a.length; j++) {
+				if (a[j] === "a" || a[j] === "p") return { paths: [WHOLE_TREE] };
+				if (COMMIT_VALUED.includes(a[j])) {
+					if (j === a.length - 1) k++;
+					break;
+				}
+				if (a[j] === "u" || a[j] === "S") break;
+			}
+		} else if (!a.startsWith("-")) words.push(a);
+	}
+	return words.length > 0 ? { paths: pathspecs(words) } : null;
+}
+
+/**
+ * secrets-guard: everywhere to look for credentials before `line` runs. Empty
+ * when it makes no commit. Covers what is staged now, what `git commit` itself
+ * takes from the working tree (-a, named paths), and what an earlier `git add`
+ * in the same line stages.
+ */
+export function commitScans(line: string, cwd: string): CommitScan[] {
+	const calls = gitCalls(line, cwd);
+	const lastCommit = calls.map((c) => c.sub).lastIndexOf("commit");
+	const scans = new Map<string, CommitScan>();
+	calls.slice(0, lastCommit + 1).forEach(({ dirs, sub, args }) => {
+		for (const dir of dirs) {
+			const found: CommitScan[] = [];
+			if (sub === "add" || sub === "stage") found.push({ dir, ...addScan(args) });
+			else if (sub === "commit") {
+				found.push({ dir });
+				const own = commitScan(args);
+				if (own) found.push({ dir, ...own });
+			}
+			for (const scan of found) scans.set(JSON.stringify(scan), scan);
+		}
+	});
+	return [...scans.values()];
 }
 
 // -- process-guard ---------------------------------------------------------------
@@ -507,6 +795,9 @@ const HARMLESS_DEVICE = /^of=\/dev\/(?:null|stdout|stderr|fd\/\d+)$/;
 
 /** chmod argument whose "other" (last) octal digit has the write bit: 2, 3, 6, 7. */
 const worldWritable = (args: Argv): boolean => args.some((a) => /^[0-7]?[0-7]{2}[2367]$/.test(a));
+/** chmod symbolic mode that gives "other" the write bit: a+w, o=rw, ugo+rwx. Plain `+w` follows the umask. */
+const symbolicWorldWritable = (args: Argv): boolean =>
+	args.some((a) => a.split(",").some((clause) => /^[ug]*[oa][ugoa]*(?:[-+=][rwxXst]*)*[+=][rxXst]*w/.test(clause)));
 const ddToDevice = (args: Argv): boolean => args.some((a) => a.startsWith("of=/dev/") && !HARMLESS_DEVICE.test(a));
 const truncatesToZero = (args: Argv): boolean =>
 	args.some((a, k) => a === "-s0" || a === "--size=0" || ((a === "-s" || a === "--size") && args[k + 1] === "0"));
@@ -515,12 +806,14 @@ const truncatesToZero = (args: Argv): boolean =>
 export function riskyOpLabel(cmd: Argv): string | null {
 	const name = base(cmd[0]);
 	const args = cmd.slice(1);
+	if (cmd[0] === TOO_LONG) return "a command too long to check";
+	if (name === "find" && args.includes("-delete")) return "find -delete (recursive delete)";
 	if (name === "rm" && (hasFlag(args, "r", "--recursive") || hasFlag(args, "R"))) {
 		return hasFlag(args, "f", "--force") ? "rm -rf (recursive force delete)" : "rm -r (recursive delete)";
 	}
 	if (name === "chmod") {
 		if (hasFlag(args, "R", "--recursive")) return "chmod -R (recursive permission change)";
-		if (worldWritable(args)) return "chmod world-writable (other write bit set)";
+		if (worldWritable(args) || symbolicWorldWritable(args)) return "chmod world-writable (other write bit set)";
 	}
 	if (name === "shred") return "shred (secure erase)";
 	if (name === "dd" && ddToDevice(args)) return "dd writing to block device";
@@ -611,12 +904,13 @@ function plainRmPaths(line: string, pathRe: RegExp): string[] | null {
  * a single plain `rm` of literal absolute paths (see plainRmPaths) that, after
  * realpath (a missing target is judged by its nearest existing parent), lie
  * strictly inside a scratch root, never the root itself and not in a system
- * entry at its top (.X11-unix, systemd-private-*, tmux-*, ssh-*). Anything else,
+ * entry at its top (.X11-unix, systemd-private-*, tmux-*, ssh-*). One
+ * `2>/dev/null` at the end of the line is ignored. Anything else,
  * sudo, `cd`, quotes, `&&` and every other operation included, gets no allow
  * here and prompts as it did before.
  */
 export function scratchDeleteAllowed(line: string, env: NodeJS.ProcessEnv = process.env): boolean {
-	const paths = plainRmPaths(line, ABS_PATH);
+	const paths = plainRmPaths(line.replace(/[ \t]2>[ \t]*\/dev\/null[ \t\n]*$/, ""), ABS_PATH);
 	if (!paths) return false;
 	const roots = scratchRoots(env);
 	return paths.every((t) => {
