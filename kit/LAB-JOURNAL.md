@@ -29,7 +29,7 @@ New correction = **new entry**. Do not edit the old one into correctness.
 
 | Artifact | Job | Lab journal is not |
 |----------|-----|--------------------|
-| `/checkpoint`, `/whats-next` | Resume or hand the session to someone else | A status report or task list |
+| `/checkpoint` | Resume or hand the session to someone else | A status report or task list |
 | ADR ([`STYLE.md`](STYLE.md)) | Record a decision and consequences | A decision record |
 | Troubleshooting guide | Reusable symptom → cause → fix | A product doc |
 

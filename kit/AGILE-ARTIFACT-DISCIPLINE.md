@@ -121,6 +121,6 @@ These are **lenses**. Apply the one that illuminates the problem. When lenses co
 - `ENGINEERING-PRINCIPLES.md` — code and design (DRY, KISS, SRP, phases)
 - `skills/shoshin/SKILL.md` — framing and assumptions
 - `skills/craft/SKILL.md` — invoked review including JBGE lens
-- `WORKING-STYLE.md` — session practices and AMDD bracket
+- `WORKING-STYLE.md` — the rules behind the skills
 
 **External:** [agilemodeling.com](https://agilemodeling.com/) · [agiledata.org](https://agiledata.org/) · Scott Ambler's essays on JBGE, TAGRI, and agile architecture

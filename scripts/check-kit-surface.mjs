@@ -83,16 +83,6 @@ function registeredCommands(src) {
   return names;
 }
 
-function slashList(md) {
-  const line = md.split("\n").find((l) => l.includes("| Slash commands |"));
-  if (!line) return [];
-  const names = [];
-  const re = /`\/([a-z][a-z0-9-]*)/g;
-  let m;
-  while ((m = re.exec(line))) names.push(m[1]);
-  return names;
-}
-
 function readmeCommandTable(md) {
   const names = [];
   const re = /^\| `\/([a-z][a-z0-9-]*)/gm;
@@ -143,7 +133,6 @@ function setEq(a, b, labelA, labelB) {
 const skills = skillDirs();
 const ext = read("extensions/zanshin.ts");
 const registered = registeredCommands(ext);
-const ws = slashList(read("kit/WORKING-STYLE.md"));
 const readmeCmds = readmeCommandTable(read("README.md"));
 const readmeSkills = readmeSkillTable(read("README.md"));
 
@@ -167,7 +156,6 @@ for (const cmd of registered) {
 
 setEq(skills, readmeSkills, "skills/", "README Skills table");
 
-setEq(registered, ws, "Pi registerCommand", "WORKING-STYLE slash-commands row");
 setEq(registered, readmeCmds, "Pi registerCommand", "README Pi command table");
 
 for (const f of PLUGIN_MANIFESTS) {
@@ -207,7 +195,7 @@ if (new Set(versions.values()).size > 1) {
 // Skill descriptions are always-on context in Claude Code and Codex. Hold the line:
 // lower these numbers when descriptions get shorter; never raise them without an eval.
 const DESC_MAX = 300;
-const DESC_TOTAL_MAX = 2600;
+const DESC_TOTAL_MAX = 2400;
 let descTotal = 0;
 for (const skill of skills) {
   const fm = (read(`skills/${skill}/SKILL.md`).match(/^---\r?\n([\s\S]*?)\r?\n---/) || [])[1] || "";

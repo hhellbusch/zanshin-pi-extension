@@ -50,7 +50,7 @@ Place this repo at `~/.cursor/plugins/local/zanshin` (or load it from Customize)
 - Invoked behavior lives in `skills/<name>/SKILL.md` (frontmatter `name` matches the directory).
 - Shared rationale lives in `kit/` and is linked. Do not paste a second copy of a procedure into a skill.
 - Lab journal: `skills/lab-journal/SKILL.md` is the trigger. The procedure is only `kit/LAB-JOURNAL.md`.
-- A skill does not need a Pi slash command. `whats-next` and `lab-journal` are skills-only.
+- A skill does not need a Pi slash command. `lab-journal` is skills-only.
 
 ### Pi adapter
 
@@ -95,7 +95,7 @@ Registered by `extensions/zanshin.ts`. Not required for Codex or Cursor.
 | `/domain-language [term]` | Audit an established term across surfaces — evidence only; read `skills/domain-language/SKILL.md` |
 | `/kihon <domain>` | Basics / fixed forms — read `skills/kihon/SKILL.md` + `kit/kihon/` |
 | `/unslop [target]` | Cut AI tells from a draft — read `skills/unslop/SKILL.md` |
-| `/checkpoint [project]` | Append a handoff to `.planning/<project>/whats-next.md` (named project, else the only BRIEF; ask when several exist) — in flight, just completed, next step, key decision, `branch @ hash · recorded <ISO time>` |
+| `/checkpoint [handoff] [project]` | Save state to `.planning/<project>/whats-next.md` (named project, else the only BRIEF; ask when several exist) — in flight, just completed, next step, key decision, `branch @ hash · recorded <ISO time>`. With `handoff`, also what a session that starts cold needs |
 | `/push <topic>` | Push a topic onto the session stack |
 | `/pop` | Resolve current topic, return to parent |
 | `/stack` | Show the current stack |
@@ -104,13 +104,12 @@ Registered by `extensions/zanshin.ts`. Not required for Codex or Cursor.
 
 ## Auto-behaviors
 
-Registered by `extensions/zanshin.ts`. Fire without any command.
+Registered by `extensions/zanshin.ts`. Fire without any command. None of them shows a pop-up.
 
 | Behavior | When | What happens |
 |----------|------|-------------|
-| **Session notify** | Session starts with an existing project (`BRIEF.md` or `.planning/<project>/whats-next.md`) | Notification: "existing project detected — run /shoshin" |
-| **Bookkeeping counter** | After every 5 successful `write` or `edit` tool calls | Notification: "N changes since last checkpoint — run /checkpoint" |
-| **Shutdown warning** | Session closes with uncommitted changes and no `.planning/<project>/whats-next.md` | Warning: work is in flight with no handoff |
+| **Default practice** | Every agent run | [`kit/L0.md`](kit/L0.md) is a section of the system prompt |
+| **Guard count** | Session start | The footer shows how many guards are installed |
 | **Stack persistence** | Always | Stack state survives context resets and session restarts via `pi.appendEntry()` |
 
 ---
@@ -170,13 +169,12 @@ The hook contract is Claude Code's [PreToolUse decision control](https://code.cl
 
 ## Guard extensions
 
-These are the Pi versions. Nine guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
+These are the Pi versions. Eight guard extensions run automatically — no command needed. They intercept a tool call or a session switch and either ask or hard-block. The table below shows the full picture; details follow.
 
 ### At-a-glance
 
 | Extension | Fires on | Mode | What it catches |
 |-----------|----------|------|----------------|
-| `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
 | `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `find -delete`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
 | `process-guard` | `bash` tool call | Confirm (`kill` of pi's own descendants allowed) | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`, or a plain `kill PID...` whose every PID descends from pi) |
@@ -187,21 +185,8 @@ These are the Pi versions. Nine guard extensions run automatically — no comman
 | `relative-link-guard` | `bash` tool call — `git commit` | Confirm | Broken relative links in new markdown lines |
 
 **Modes:**
-- **Notify** — shows a warning; write proceeds regardless
 - **Confirm** — shows a dialog; user or model chooses to proceed or cancel
 - **Hard block** — cancels the action immediately; no confirm option
-
----
-
-### `write-quality-guard`
-
-Fires immediately when a file is written — before it hits disk. Catches quality gaps at creation time rather than accumulating them for batch review at commit.
-
-**AI disclosure footer** — every new file under `docs/` (excluding `README.md`) should include the standard footer linking to `AI-DISCLOSURE.md`. If the written content doesn't contain a reference to `AI-DISCLOSURE.md`, the guard notifies with the standard footer text to add.
-
-**Shell strict mode** — every `.sh` or `.bash` file should include `set -euo pipefail`. If the written content doesn't contain a `set -e` variant, the guard notifies with the fix.
-
-Both checks are notifications only — the write proceeds. The model can fix the issue in the next turn.
 
 ---
 
@@ -328,7 +313,7 @@ Results are shown as `[file] → raw-link` with the resolved path for easy diagn
 
 ## The pre-commit pipeline
 
-When the model runs `git commit`, five guards fire in extension load order:
+When the model runs `git commit`, three guards check it:
 
 ```
 git commit
@@ -339,7 +324,7 @@ git commit
   └── [commit proceeds if all pass]
 ```
 
-This pipeline runs automatically on every commit without any command. The model handles remediation when blocked — it reads the block reason, takes the required action (run `/review`, fix a link, remove a credential), and retries.
+This pipeline runs automatically on every commit without any command. The model handles remediation when blocked — it reads the block reason, takes the required action (fix a link, remove a credential), and retries.
 
 ---
 
@@ -349,7 +334,7 @@ Portable markdown files that ship under `kit/`. Any AI tool can read these direc
 
 | File | Purpose |
 |------|---------|
-| [`WORKING-STYLE.md`](kit/WORKING-STYLE.md) | Full reference: rationale, examples, edge cases, extension behavior |
+| [`WORKING-STYLE.md`](kit/WORKING-STYLE.md) | The rules behind the skills: verification, checkpoints and resuming, review status, branching |
 | [`STYLE.md`](kit/STYLE.md) | Writing defaults: voice, structure, docs, cross-linking |
 | [`STYLE.template.md`](kit/STYLE.template.md) | Blank template with `[DEFINE]` placeholders for project-owned style guides |
 | [`AI-DISCLOSURE.md`](kit/AI-DISCLOSURE.md) | Review status conventions: how to interpret AI-assisted content, validation types, standard footer text |
@@ -367,7 +352,7 @@ Portable markdown files that ship under `kit/`. Any AI tool can read these direc
 
 ## Skills
 
-11 skills under `skills/` following the [AgentSkills standard](https://agentskills.io/specification). Discovered by Codex, Cursor, Claude Code, Copilot CLI, and Pi.
+10 skills under `skills/` following the [AgentSkills standard](https://agentskills.io/specification). Discovered by Codex, Cursor, Claude Code, Copilot CLI, and Pi.
 
 | Skill | Job |
 |-------|-----|
@@ -379,8 +364,7 @@ Portable markdown files that ship under `kit/`. Any AI tool can read these direc
 | `domain-language` | Term audit — cite surfaces; do not redefine |
 | `kihon` | Basics / fixed forms — shell, secrets, git, k8s, testing, lint, thin verticals |
 | `unslop` | Cut AI tells from a draft |
-| `checkpoint` | Mid-session crash-recovery snapshot |
-| `whats-next` | Full session handoff for a fresh context |
+| `checkpoint` | Quick save in mid-session, or a full handoff for a session that starts cold |
 | `lab-journal` | Trigger only — procedure is `kit/LAB-JOURNAL.md` |
 
 ### Companion skills (not bundled)
@@ -433,10 +417,12 @@ git submodule update --init --recursive
 
 ---
 
+## Changing the extensions
+
+Read [`docs/CODING-CONVENTIONS.md`](docs/CODING-CONVENTIONS.md) first: ASCII-only source, how guards block, how to call commands.
+
+---
+
 ## License
 
 MIT
-
-### ASCII-safe source files
-
-All  files in  and  are ASCII-only. The edit tool matches bytes exactly — multi-byte UTF-8 in comments causes match failures. See .

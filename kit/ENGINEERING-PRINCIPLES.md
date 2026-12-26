@@ -143,7 +143,7 @@ These are not a checklist. They are lenses — look through the one that illumin
 
 ## Related
 
-- `WORKING-STYLE.md` — dual-layer shoshin, craft, and artifact discipline
+- `WORKING-STYLE.md` — the short version for every task, and the rules behind the skills
 - `skills/craft/SKILL.md` — invoked engineering-principles review (includes JBGE lens)
 - `kit/AGILE-ARTIFACT-DISCIPLINE.md` — full JBGE/TAGRI reference (Ambler)
 - `kit/DESIGN-PHILOSOPHY.md` — stance map; Rails/Unix/CI2/Laravel borrowings

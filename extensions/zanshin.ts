@@ -15,19 +15,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	anyProjectWhatsNext,
 	checkpointUserMessage,
 	formatResumeGitState,
-	hasPlanningScope,
 	parseGitResume,
 	resolveCheckpointArg,
 	resolveShoshinArg,
+	splitHandoffArg,
 } from "../lib/planning-project.js";
 
 const extensionDir = dirname(fileURLToPath(import.meta.url));
 const kitDir = join(extensionDir, "..", "kit");
-
-const CHECKPOINT_THRESHOLD = 5;
 
 const skillPath = (name: string): string =>
 	join(extensionDir, "..", "skills", name, "SKILL.md");
@@ -106,26 +103,16 @@ export default function (pi: ExtensionAPI) {
 	// - State -
 
 	let stack: string[] = [];
-	let changesSinceCheckpoint = 0;
-	let checkpointNotified = false; // fires once per threshold crossing
 
-	// - Session start: restore state + auto-shoshin notify -
+	// - Session start: restore the stack, show the guard count -
 
-	pi.on("session_start", async (event, ctx) => {
+	pi.on("session_start", async (_event, ctx) => {
 		stack = [];
-		changesSinceCheckpoint = 0;
-		checkpointNotified = false;
 
 		for (const entry of ctx.sessionManager.getEntries()) {
 			if (entry.type !== "custom") continue;
 			if (entry.customType === "zanshin-stack") {
 				stack = (entry.data as { stack: string[] }).stack ?? [];
-			}
-			if (entry.customType === "zanshin-changes") {
-				changesSinceCheckpoint = (entry.data as { count: number }).count ?? 0;
-			}
-			if (entry.customType === "zanshin-checkpoint-notified") {
-				checkpointNotified = (entry.data as { notified: boolean }).notified ?? false;
 			}
 		}
 
@@ -140,15 +127,6 @@ export default function (pi: ExtensionAPI) {
 		} catch {
 			// Non-fatal -- skip if directory read fails
 		}
-
-		if (event.reason === "startup") {
-			if (hasPlanningScope(ctx.cwd)) {
-				ctx.ui.notify(
-					"Zanshin: existing project detected -- run /shoshin (revalidate handoff before mutating)",
-					"info",
-				);
-			}
-		}
 	});
 
 	// - System prompt: minimal L0 -
@@ -157,40 +135,6 @@ export default function (pi: ExtensionAPI) {
 	// patches what changed, so the cached prompt prefix survives across turns.
 	pi.on("before_agent_start", async (event) => {
 		event.systemPromptOptions.sections.zanshin = zanshinSection();
-	});
-
-	// - Progressive bookkeeping: track file writes -
-
-	pi.on("tool_result", async (event, ctx) => {
-		if (event.toolName !== "write" && event.toolName !== "edit") return;
-		if (event.isError) return;
-
-		changesSinceCheckpoint++;
-		pi.appendEntry("zanshin-changes", { count: changesSinceCheckpoint });
-
-		// Fire once per threshold crossing -- don't spam on every subsequent write.
-		if (changesSinceCheckpoint >= CHECKPOINT_THRESHOLD && !checkpointNotified) {
-			checkpointNotified = true;
-			pi.appendEntry("zanshin-checkpoint-notified", { notified: true });
-			ctx.ui.notify(
-				"Zanshin: uncommitted changes since last checkpoint -- run /checkpoint",
-				"warning",
-			);
-		}
-	});
-
-	// - Session shutdown: warn if work is in flight without a checkpoint -
-
-	pi.on("session_shutdown", async (event, ctx) => {
-		if (event.reason !== "quit") return;
-		if (changesSinceCheckpoint === 0) return;
-
-		if (!anyProjectWhatsNext(ctx.cwd)) {
-			ctx.ui.notify(
-				"Zanshin: uncommitted changes with no checkpoint -- run /checkpoint next session",
-				"warning",
-			);
-		}
 	});
 
 	// - Skill commands -
@@ -242,11 +186,12 @@ export default function (pi: ExtensionAPI) {
 	// - /checkpoint -
 
 	pi.registerCommand("checkpoint", {
-		description: "Write a Zanshin checkpoint to project-scoped whats-next.md",
+		description: "Save state to project-scoped whats-next.md (`handoff` first: for a session that starts cold)",
 		handler: async (args, ctx) => {
 			await ctx.waitForIdle();
 
-			const resolved = resolveCheckpointArg(ctx.cwd, args?.trim());
+			const { handoff, target } = splitHandoffArg(args);
+			const resolved = resolveCheckpointArg(ctx.cwd, target);
 			if (resolved.status === "framing") {
 				prompt("Name a project: `/checkpoint <project>`. Do not write a handoff from a prose target.");
 				return;
@@ -296,12 +241,9 @@ export default function (pi: ExtensionAPI) {
 							.join("\n")
 					: "none";
 
-			changesSinceCheckpoint = 0;
-			checkpointNotified = false;
-			pi.appendEntry("zanshin-changes", { count: 0 });
-
 			prompt(
 				checkpointUserMessage({
+					handoff,
 					cpFile,
 					projectName: resolved.name,
 					gitState,

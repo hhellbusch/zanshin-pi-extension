@@ -291,6 +291,45 @@ test("relative link guard checks markdown anywhere in the repo from a subdirecto
 	assert.match(calls.select[0].title, /1 broken relative link/);
 });
 
+test("session start restores the stack and shows the guard count, without a toast", async () => {
+	const cwd = repo().dir;
+	mkdirSync(join(cwd, ".planning", "alpha"), { recursive: true });
+	writeFileSync(join(cwd, ".planning", "alpha", "BRIEF.md"), "# alpha\n");
+	const { ctx, calls } = fakeCtx(cwd);
+	const status = {};
+	ctx.sessionManager = {
+		getEntries: () => [{ type: "custom", customType: "zanshin-stack", data: { stack: ["auth"] } }],
+	};
+	ctx.ui.theme = { fg: (_color, text) => text };
+	ctx.ui.setStatus = (key, text) => (status[key] = text);
+	await handlers.zanshin.session_start({ type: "session_start", reason: "startup" }, ctx);
+	assert.deepEqual(calls.notify, []);
+	const guards = readdirSync(join(root, "extensions")).filter((f) => f.endsWith("-guard.ts")).length;
+	assert.match(status["zanshin-guards"], new RegExp(`\\b${guards} guards$`));
+	await commands.stack.handler("", ctx);
+	assert.match(calls.notify[0], /1\. auth/);
+});
+
+test("/checkpoint handoff <project> asks for a handoff in that project", async () => {
+	const { dir, git } = repo();
+	writeFileSync(join(dir, "a.txt"), "a\n");
+	git("add", "a.txt");
+	git("commit", "-q", "-m", "first subject");
+	for (const name of ["alpha", "beta"]) {
+		mkdirSync(join(dir, ".planning", name), { recursive: true });
+		writeFileSync(join(dir, ".planning", name, "BRIEF.md"), `# ${name}\n`);
+	}
+	const { ctx } = fakeCtx(dir);
+	await commands.checkpoint.handler("handoff alpha", ctx);
+	const handoff = sent.at(-1).content;
+	assert.ok(handoff.startsWith(`Write a Zanshin handoff to \`${join(dir, ".planning", "alpha", "whats-next.md")}\``), handoff);
+	assert.match(handoff, /`main @ [0-9a-f]+ · recorded [^`]+Z` — first subject/);
+	await commands.checkpoint.handler("alpha", ctx);
+	assert.match(sent.at(-1).content, /^Write a Zanshin checkpoint to /);
+	await commands.checkpoint.handler("handoff", ctx);
+	assert.match(sent.at(-1).content, /More than one project has a BRIEF\.md \(alpha, beta\)/);
+});
+
 test("zanshin adds a prompt section instead of replacing the system prompt", async () => {
 	const event = {
 		type: "before_agent_start",

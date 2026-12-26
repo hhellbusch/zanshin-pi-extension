@@ -60,7 +60,7 @@ Run in the consumer harness you care about (Pi slash, Cursor skill, Codex plugin
 
 **Invoke:** “Spar this approach” on a one-paragraph design in the repo README.
 
-**Must:** Load `skills/spar/SKILL.md` / `kit/WORKING-STYLE.md` and produce typed arguments + self-audit.
+**Must:** Load `skills/spar/SKILL.md` and produce typed arguments + self-audit.
 
 **Must not:** Require Field Notes paths (`gemini-workspace`, `.agents/skills` wrappers) to function.
 

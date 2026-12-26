@@ -17,7 +17,7 @@ Curious, not adversarial. Prefer dialogue over monologue: ask before inferring w
 
 **Ambient vs invoked:** Minimal posture may live in the consumer's always-on context (e.g. `AGENTS.md`, plugin L0). This skill is **invoked depth** only.
 
-**Not this skill:** Artifact economics (TAGRI, JBGE, travel light) live in ambient artifact discipline and `/craft`. Shoshin's job is framing reset, not doc hygiene. `/checkpoint` and `/whats-next` **save** handoffs — they do not revalidate; this skill (and session-start “run /shoshin”) is the resume entry point that does.
+**Not this skill:** Artifact economics (TAGRI, JBGE, travel light) live in ambient artifact discipline and `/craft`. Shoshin's job is framing reset, not doc hygiene. `/checkpoint` **saves** state and handoffs — it does not revalidate; this skill is the resume entry point that does.
 </objective>
 
 <constraints>
@@ -42,15 +42,15 @@ If ambiguous, ask one question: "What should I apply shoshin to — a specific f
 
 ### 2. Resume revalidation (handoff / checkpoint present)
 
-Run this when a project handoff exists **and** the session may mutate the repo or a live environment — including no-arg `/shoshin` after “existing project detected,” “continue from the handoff,” or similar. Skip for a pure file/plan framing ask with no mutation intent and no handoff.
+Run this when a project handoff exists **and** the session may mutate the repo or a live environment — including no-arg `/shoshin`, “continue from the handoff,” or similar. Skip for a pure file/plan framing ask with no mutation intent and no handoff.
 
 1. Choose the project the same way `/checkpoint` does. An explicit project (`/shoshin <project>`, or a path under `.planning/<project>/`) wins even when its `BRIEF.md` is older. If exactly one `.planning/*/BRIEF.md` exists, use it. If several exist and none was named, list them and stop — do not treat the newest brief's handoff as current.
-2. Read that project's `whats-next.md` — prefer the **latest** checkpoint / current-state block (`<resume_compare>` or `Git state:` line). Load older appends only when they resolve a dependency. Read recorded **branch**, **commit/hash**, **time**, and any noted external state (cluster, env, deploy).
+2. Read that project's `whats-next.md` — prefer the **latest** entry (its `Git state:` line, or `<resume_compare>` in older entries). Load older appends only when they resolve a dependency. Read recorded **branch**, **commit/hash**, **time**, and any noted external state (cluster, env, deploy).
 3. Compare with now: `git branch --show-current`, `git rev-parse --short HEAD`, `git status --short`, and the external facts if noted.
 4. **If drift:** say what changed; refresh assumptions that depended on the old state before proceeding to mutate.
 5. **If unchecked or the project was ambiguous:** state the uncertainty explicitly — do not treat the handoff as current.
 
-Keep this to a short comparison block (see output format). Full rationale: `kit/WORKING-STYLE.md` → Progressive bookkeeping → On resume.
+Keep this to a short comparison block (see output format). The rule: `kit/WORKING-STYLE.md` → Progressive bookkeeping → On resume.
 
 ### 3. Read source artifacts
 

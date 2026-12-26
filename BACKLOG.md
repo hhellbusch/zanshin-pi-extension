@@ -16,7 +16,7 @@ _none_
 
 **What:** Track consecutive assistant turns since the last user message in the zanshin extension. Emit `ctx.ui.notify` when the count crosses a threshold (suggested: 15-20 turns). Notify only -- do not block. Reset on user message.
 
-**Where:** `extensions/zanshin.ts`. The extension already has a write counter and checkpoint notifications; this is the same pattern applied to turn depth.
+**Where:** `extensions/zanshin.ts`.
 
 **Implementation notes:**
 - Count `tool_result` events as a proxy for model turns (each tool call = one turn). Or count `message` events with `role: assistant` if the event model exposes them.

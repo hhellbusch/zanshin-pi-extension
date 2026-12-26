@@ -71,28 +71,6 @@ export function listPlanningProjects(cwd: string): string[] {
 	return names;
 }
 
-export function hasPlanningScope(cwd: string): boolean {
-	if (existsSync(join(cwd, "BRIEF.md"))) return true;
-	if (existsSync(join(cwd, ".planning", "BRIEF.md"))) return true;
-	if (anyProjectWhatsNext(cwd)) return true;
-	return listPlanningProjects(cwd).length > 0;
-}
-
-export function anyProjectWhatsNext(cwd: string): boolean {
-	const root = join(cwd, ".planning");
-	if (existsSync(join(root, "whats-next.md"))) return true;
-	let entries: string[] = [];
-	try {
-		entries = readdirSync(root);
-	} catch {
-		return false;
-	}
-	return entries.some((name) => {
-		const child = planningChildDir(cwd, name);
-		return child !== null && existsSync(join(child, "whats-next.md"));
-	});
-}
-
 /** explicit project name, or the sole BRIEF. Never the newest mtime. */
 export function resolvePlanningProject(cwd: string, explicit?: string): PlanningResolution {
 	const name = explicit?.trim();
@@ -127,6 +105,13 @@ function namedProject(cwd: string, text: string): PlanningChosen | null {
 
 function pathLike(text: string): boolean {
 	return text.includes("/") || text.includes("\\") || text.includes("..") || text.startsWith(".");
+}
+
+/** `/checkpoint handoff [project]` asks for the full handoff; the rest is the project. */
+export function splitHandoffArg(raw?: string): { handoff: boolean; target: string } {
+	const text = raw?.trim() ?? "";
+	const m = text.match(/^handoff(?:\s+(.*))?$/s);
+	return m ? { handoff: true, target: m[1] ?? "" } : { handoff: false, target: text };
 }
 
 /**
@@ -170,12 +155,13 @@ export function parseGitResume(stdout: string): { branch: string; hash: string; 
 	return { branch, hash, subject };
 }
 
-/** Comparison line both save paths must record. ISO time is UTC. */
+/** Comparison line that every save must record. ISO time is UTC. */
 export function formatResumeGitState(branch: string, hash: string, iso: string): string {
 	return `${branch} @ ${hash} · recorded ${iso}`;
 }
 
 export function checkpointUserMessage(opts: {
+	handoff: boolean;
 	cpFile: string;
 	projectName: string;
 	gitState: string;
@@ -183,20 +169,16 @@ export function checkpointUserMessage(opts: {
 	stackState: string;
 	skillPath: string;
 }): string {
+	const [kind, sections] = opts.handoff
+		? ["handoff", ", including its handoff sections: the next session starts cold"]
+		: ["checkpoint", ""];
 	return (
-		`Write a Zanshin checkpoint to \`${opts.cpFile}\` ` +
+		`Write a Zanshin ${kind} to \`${opts.cpFile}\` ` +
 		`(append -- don't replace existing content). ` +
-		`Follow \`${opts.skillPath}\` for the rest of the save.\n\n` +
-		`Comparison fields are mandatory. Copy this Git state line exactly:\n\n` +
+		`Read and follow \`${opts.skillPath}\` in full${sections}. The project is already chosen.\n\n` +
+		`Copy these lines exactly:\n\n` +
+		`**Project:** ${opts.projectName}\n\n` +
 		`**Git state:** \`${opts.gitState}\` — ${opts.commitSubject}\n\n` +
-		`Format:\n\n` +
-		`# Checkpoint -- <today's date>\n\n` +
-		`**Project:** ${opts.projectName}\n` +
-		`**In progress:** [mid-flight item -- or "none"]\n` +
-		`**Just completed:** [1--3 bullets -- or "nothing"]\n` +
-		`**Next step:** [or "nothing"]\n` +
-		`**Key decision:** [anything re-litigable -- or "none"]\n` +
-		`**Git state:** \`${opts.gitState}\` — ${opts.commitSubject}\n` +
-		`**Stack:** ${opts.stackState}`
+		`Topic stack, for "Open threads":\n${opts.stackState}`
 	);
 }

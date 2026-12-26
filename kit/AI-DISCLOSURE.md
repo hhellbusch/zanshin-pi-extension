@@ -14,14 +14,15 @@ review:
   date: YYYY-MM-DD
   type: [read, tested, voice-approved]
   ai:                           # optional — harness + model that produced this content
-    harness: copilot-cli        # see kit/HARNESS-DETECTION.md for valid values
+    harness: copilot-cli        # the tool it was written in: claude-code, pi, cursor, ...
     harness_version: "1.0.65"  # omit if not determinable
     model: claude-sonnet-4-6
 ```
 
 The `ai:` block is optional but recommended for any content you want to compare
-across model versions or harnesses over time. See `kit/HARNESS-DETECTION.md`
-for the procedure AI instances use to self-identify.
+across model versions or harnesses over time. Take harness and model from the
+session itself (system prompt, tools). Never guess or hardcode them: ask for the
+model, and leave out what you cannot tell.
 
 **Three states:**
 
