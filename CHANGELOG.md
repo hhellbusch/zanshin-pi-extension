@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Pi: the reminder to run `/checkpoint` after 5 file changes.
+- Pi: the reminder to run `/checkpoint` after 5 file changes, and the warning at quit about changes without a checkpoint.
 
 ## [0.5.0] - 2026-12-25
 

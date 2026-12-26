@@ -15,7 +15,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	anyProjectWhatsNext,
 	checkpointUserMessage,
 	formatResumeGitState,
 	hasPlanningScope,
@@ -104,21 +103,16 @@ export default function (pi: ExtensionAPI) {
 	// - State -
 
 	let stack: string[] = [];
-	let changesSinceCheckpoint = 0;
 
 	// - Session start: restore state + auto-shoshin notify -
 
 	pi.on("session_start", async (event, ctx) => {
 		stack = [];
-		changesSinceCheckpoint = 0;
 
 		for (const entry of ctx.sessionManager.getEntries()) {
 			if (entry.type !== "custom") continue;
 			if (entry.customType === "zanshin-stack") {
 				stack = (entry.data as { stack: string[] }).stack ?? [];
-			}
-			if (entry.customType === "zanshin-changes") {
-				changesSinceCheckpoint = (entry.data as { count: number }).count ?? 0;
 			}
 		}
 
@@ -150,30 +144,6 @@ export default function (pi: ExtensionAPI) {
 	// patches what changed, so the cached prompt prefix survives across turns.
 	pi.on("before_agent_start", async (event) => {
 		event.systemPromptOptions.sections.zanshin = zanshinSection();
-	});
-
-	// - Progressive bookkeeping: track file writes -
-
-	pi.on("tool_result", async (event) => {
-		if (event.toolName !== "write" && event.toolName !== "edit") return;
-		if (event.isError) return;
-
-		changesSinceCheckpoint++;
-		pi.appendEntry("zanshin-changes", { count: changesSinceCheckpoint });
-	});
-
-	// - Session shutdown: warn if work is in flight without a checkpoint -
-
-	pi.on("session_shutdown", async (event, ctx) => {
-		if (event.reason !== "quit") return;
-		if (changesSinceCheckpoint === 0) return;
-
-		if (!anyProjectWhatsNext(ctx.cwd)) {
-			ctx.ui.notify(
-				"Zanshin: uncommitted changes with no checkpoint -- run /checkpoint next session",
-				"warning",
-			);
-		}
 	});
 
 	// - Skill commands -
@@ -278,9 +248,6 @@ export default function (pi: ExtensionAPI) {
 							)
 							.join("\n")
 					: "none";
-
-			changesSinceCheckpoint = 0;
-			pi.appendEntry("zanshin-changes", { count: 0 });
 
 			prompt(
 				checkpointUserMessage({

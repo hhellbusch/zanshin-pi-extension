@@ -109,7 +109,6 @@ Registered by `extensions/zanshin.ts`. Fire without any command.
 | Behavior | When | What happens |
 |----------|------|-------------|
 | **Session notify** | Session starts with an existing project (`BRIEF.md` or `.planning/<project>/whats-next.md`) | Notification: "existing project detected — run /shoshin" |
-| **Shutdown warning** | Session closes with uncommitted changes and no `.planning/<project>/whats-next.md` | Warning: work is in flight with no handoff |
 | **Stack persistence** | Always | Stack state survives context resets and session restarts via `pi.appendEntry()` |
 
 ---

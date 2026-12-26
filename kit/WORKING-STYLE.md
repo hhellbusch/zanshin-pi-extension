@@ -43,7 +43,6 @@ The zanshin-pi-extension provides the following auto-behaviors:
 | Slash commands | `/spar`, `/shoshin`, `/kaeshi`, `/yomi`, `/craft`, `/domain-language`, `/kihon`, `/unslop`, `/checkpoint`, `/push`, `/pop`, `/stack` |
 | Session notify | Detects existing project files (`BRIEF.md`, `whats-next.md`) at session start |
 | Stack persistence | Survives context resets via pi session state |
-| Close-out warning | Warns on shutdown if uncommitted changes exist without a handoff |
 
 **Loading the full discipline:** The extension reads on demand — this file is loaded when a practice is invoked, not at session start. This keeps prompt overhead minimal.
 
@@ -286,7 +285,6 @@ Skills-only consumers load this when a skill or the consumer’s `AGENTS.md` poi
 
 - `/checkpoint` writes the checkpoint.
 - Run a checkpoint before risky operations — deletions over ~50 lines, file moves/renames, multi-file refactors.
-- On shutdown with uncommitted changes and no handoff, the extension warns.
 
 #### Checkpoint format
 
