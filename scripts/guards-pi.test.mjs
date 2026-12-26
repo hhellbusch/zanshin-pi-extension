@@ -13,6 +13,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readdirSync } from "node:fs";
 import { PI_ONLY_GUARDS, SHARED_GUARDS, prepareCases } from "./guard-cases.mjs";
+import { removeAtExit } from "./temp-dirs.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const piDir = process.env.PI_MODULE ?? join(root, "node_modules", "@earendil-works", "pi-coding-agent");
@@ -37,7 +38,7 @@ before(async () => {
 		"relative-link-guard.ts",
 		"zanshin.ts",
 	];
-	const empty = mkdtempSync(join(tmpdir(), "zk-pi-"));
+	const empty = removeAtExit(mkdtempSync(join(tmpdir(), "zk-pi-")));
 	const result = await pi.discoverAndLoadExtensions(
 		files.map((f) => join(root, "extensions", f)),
 		empty,
@@ -75,7 +76,7 @@ function fakeCtx(cwd, choice = "Cancel") {
 const bash = (command) => ({ type: "tool_call", toolName: "bash", toolCallId: "t1", input: { command } });
 
 function repo() {
-	const dir = mkdtempSync(join(tmpdir(), "zk-repo-"));
+	const dir = removeAtExit(mkdtempSync(join(tmpdir(), "zk-repo-")));
 	const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
 	git("init", "-q", "-b", "main");
 	git("config", "user.email", "test@example.com");
@@ -98,6 +99,19 @@ test("the shared case table gives the same decisions as the Claude Code hook", a
 		assert.equal(decision, expect, command);
 		assert.deepEqual(objected, guards, command);
 	}
+});
+
+test("secrets guard: a deny says to fix in a separate command; a guessed path asks without quoting the line", async () => {
+	const cases = prepareCases();
+	const run = async (c) => {
+		const { ctx, calls } = fakeCtx(c.cwd);
+		return { result: await handlers["secrets-guard"].tool_call(bash(c.command), ctx), calls };
+	};
+	const denied = await run(cases.find((c) => c.expect === "deny"));
+	assert.match(denied.result.reason, /Run the fix as its own command, then commit\./);
+	const asked = await run(cases.find((c) => c.command.startsWith('git add "$F"') && c.expect === "ask"));
+	assert.match(asked.calls.select[0].title, /may not be part of this commit/);
+	assert.match(asked.calls.select[0].title, /tracked\.env/);
 });
 
 test("every pi bash guard is either shared with Claude Code or listed as pi-only", () => {
@@ -150,7 +164,7 @@ test("risky ops: the judge only turns a prompt into an allow, never on the never
 		});
 	});
 	await new Promise((r) => judge.listen(0, "127.0.0.1", r));
-	const ledger = join(mkdtempSync(join(tmpdir(), "zk-ledger-")), "ledger.jsonl");
+	const ledger = join(removeAtExit(mkdtempSync(join(tmpdir(), "zk-ledger-"))), "ledger.jsonl");
 	const keep = { ...process.env };
 	Object.assign(process.env, {
 		ZANSHIN_GUARD_JUDGE_URL: `http://127.0.0.1:${judge.address().port}/v1/chat/completions`,
@@ -158,7 +172,7 @@ test("risky ops: the judge only turns a prompt into an allow, never on the never
 	});
 	const guard = handlers["risky-ops-guard"].tool_call;
 	try {
-		const cwd = mkdtempSync("/tmp/zk-judge-app-");
+		const cwd = removeAtExit(mkdtempSync("/tmp/zk-judge-app-"));
 		const { ctx, calls } = fakeCtx(cwd);
 		// off by default: the same command prompts and the model is never called
 		assert.equal((await guard(bash("rm -rf ./dist"), ctx)).block, true);

@@ -8,9 +8,11 @@ process.on("exit", () => {
 	for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A new directory `<base>/<prefix>XXXXXX`. */
-export function tempDir(prefix, base = tmpdir()) {
-	const dir = mkdtempSync(join(base, prefix));
+/** Mark `dir` for removal, and return it. */
+export function removeAtExit(dir) {
 	made.push(dir);
 	return dir;
 }
+
+/** A new directory `<base>/<prefix>XXXXXX`. */
+export const tempDir = (prefix, base = tmpdir()) => removeAtExit(mkdtempSync(join(base, prefix)));

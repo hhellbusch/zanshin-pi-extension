@@ -8,16 +8,16 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { prepareCases } from "./guard-cases.mjs";
+import { tempDir } from "./temp-dirs.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const box = mkdtempSync(join(tmpdir(), "zk hook-"));
-after(() => rmSync(box, { recursive: true, force: true }));
+const box = tempDir("zk hook-");
 
 function install(name) {
 	const dir = join(box, name);
@@ -106,6 +106,16 @@ test("a deny names the file and the fix, and does not repeat the credential", as
 	const reason = json.hookSpecificOutput.permissionDecisionReason;
 	assert.match(reason, /API key \(sk-\.\.\.\) in conf\/app\.env/);
 	assert.match(reason, /Remove them from the files, stage again/);
+	assert.match(reason, /Run the fix as its own command, then commit\./);
+	assert.doesNotMatch(reason, /AbC123/);
+});
+
+test("a hit in a guessed path asks, names the file, and says it may not be in the commit", async () => {
+	const c = prepareCases().find((x) => x.command.startsWith('git add "$F"') && x.expect === "ask");
+	const { json } = await runHook(guardHook, bash(c.command, c.cwd));
+	const reason = json.hookSpecificOutput.permissionDecisionReason;
+	assert.match(reason, /in tracked\.env/);
+	assert.match(reason, /may not be part of this commit/);
 	assert.doesNotMatch(reason, /AbC123/);
 });
 

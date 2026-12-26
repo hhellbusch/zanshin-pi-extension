@@ -6,12 +6,12 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scanCommits, scanForSecrets } from "../lib/secrets-scan.ts";
 import { commitScans } from "../lib/shell-command.ts";
+import { tempDir } from "./temp-dirs.mjs";
 
 /** Fake values, assembled here so that this file does not match the patterns itself. */
 const fake = (...parts: string[]) => parts.join("");
@@ -43,6 +43,24 @@ test("every pattern catches its credential, and only on added lines", () => {
 	}
 });
 
+test("a long run of sk- does not slow the scan, and real key shapes still match", () => {
+	const started = Date.now();
+	assert.deepEqual(scanForSecrets(diff(`+${"sk-".repeat(100_000)}`)), []);
+	assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+	const body = "aZ3_kLm9-QrStUvWx0".repeat(9); // 162 characters, the longest shape in use
+	for (const key of [fake("sk-", body.slice(0, 22)), fake("sk-", "ant-api03-", body.slice(0, 95)), fake("sk-", "svcacct-", body), fake("sk-", "abcdefghijklmnopqrs1")]) {
+		assert.equal(scanForSecrets(diff(`+KEY=${key}`)).length, 1, key);
+	}
+});
+
+test("a broken config value is not repeated in the failure", async () => {
+	const { dir, git } = repo({ a: "a\n" });
+	git("config", "core.fileMode", "do-not-print");
+	const { failed } = await scan("git commit -m x", dir);
+	assert.match(failed ?? "", /config value/);
+	assert.doesNotMatch(failed ?? "", /do-not-print/);
+});
+
 test("an added line starting with ++ is content, not a file name", () => {
 	const hits = scanForSecrets(diff(`+++ ${KEY}`, "+x"));
 	assert.equal(hits.length, 1);
@@ -54,7 +72,7 @@ test("an added line starting with ++ is content, not a file name", () => {
 });
 
 function repo(files: Record<string, string>) {
-	const dir = mkdtempSync(join(tmpdir(), "zk-scan-"));
+	const dir = tempDir("zk-scan-");
 	const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: dir, stdio: "pipe" });
 	const write = (list: Record<string, string>) => {
 		for (const [file, text] of Object.entries(list)) {
@@ -84,7 +102,7 @@ test("config and attributes cannot hide content", async () => {
 
 test("nothing the repository configures is started", async () => {
 	const { dir, git, write } = repo({ ".gitattributes": "*.env filter=evil diff=evil\n", "a.env": "a\n", "b.env": "b\n", "same.txt": "s\n" });
-	const marks = mkdtempSync(join(tmpdir(), "zk-marks-"));
+	const marks = tempDir("zk-marks-");
 	const mark = (name: string) => `touch '${marks}/${name}'; cat`;
 	write({ "a.env": `${KEY}\n`, "b.env": `${KEY}\n` });
 	git("add", "a.env");
@@ -108,7 +126,7 @@ test("nothing the repository configures is started", async () => {
 
 test("a missing object is not fetched, and the scan says it failed", async () => {
 	const { dir, git, write } = repo({ "a.env": "a\n" });
-	const marker = join(mkdtempSync(join(tmpdir(), "zk-marks-")), "ran");
+	const marker = join(tempDir("zk-marks-"), "ran");
 	const blob = String(execFileSync("git", ["rev-parse", "HEAD:a.env"], { cwd: dir })).trim();
 	write({ "a.env": "b\n" });
 	git("add", "a.env");
@@ -125,16 +143,16 @@ test("a missing object is not fetched, and the scan says it failed", async () =>
 });
 
 test("no repository and no directory are not failures; a broken repository is", async () => {
-	const plain = mkdtempSync(join(tmpdir(), "zk-plain-"));
-	assert.deepEqual(await scan("git add . && git commit -m x", plain), { hits: [], failed: undefined });
-	assert.deepEqual(await scan("git commit -m x", join(plain, "nowhere")), { hits: [], failed: undefined });
+	const plain = tempDir("zk-plain-");
+	assert.deepEqual(await scan("git add . && git commit -m x", plain), { hits: [], guessed: [], failed: undefined });
+	assert.deepEqual(await scan("git commit -m x", join(plain, "nowhere")), { hits: [], guessed: [], failed: undefined });
 	const { dir } = repo({ a: "a\n" });
 	writeFileSync(join(dir, ".git", "index"), "garbage");
 	assert.ok((await scan("git commit -m x", dir)).failed);
 });
 
 test("commitScans: what each form takes from the working tree", () => {
-	const paths = (command: string) => commitScans(command, "/r").map(({ dir, paths: p, untracked }) => [dir, p?.join(" ") ?? "staged", untracked ?? ""].join("|"));
+	const paths = (command: string) => commitScans(command, "/r").map(({ dir, paths: p, untracked, guess }) => [dir, p?.join(" ") ?? "staged", untracked ?? ""].join("|") + (guess ? "?" : ""));
 	assert.deepEqual(paths("git commit -m 'a b'"), ["/r|staged|"]);
 	assert.deepEqual(paths("git commit -ma"), ["/r|staged|"], "-m with an attached message is not -a");
 	assert.deepEqual(paths("git commit -sam x"), ["/r|staged|", "/r|:/|"]);
@@ -143,7 +161,9 @@ test("commitScans: what each form takes from the working tree", () => {
 	assert.deepEqual(paths("git add -u && git commit"), ["/r|:/|", "/r|staged|"]);
 	assert.deepEqual(paths("git -C s add a -- -b && git -C s commit"), ["/r/s|a -b|unignored", "/r/s|staged|"]);
 	assert.deepEqual(paths("git add -Af . && git commit"), ["/r|.|ignored", "/r|staged|"]);
-	assert.deepEqual(paths("git add ~/x && git commit"), ["/r|:/|unignored", "/r|staged|"]);
+	assert.deepEqual(paths("git add ~/x && git commit"), ["/r|:/|unignored?", "/r|staged|"]);
+	assert.deepEqual(paths('git add a "$F" && git commit'), ["/r|a|unignored", "/r|:/|unignored?", "/r|staged|"]);
+	assert.deepEqual(paths("git add -A && git commit"), ["/r|:/|unignored", "/r|staged|"]);
 	assert.deepEqual(paths("git commit && git add x"), ["/r|staged|"]);
 	assert.deepEqual(paths("git add x"), []);
 });

@@ -15,9 +15,9 @@
  * directory is {clean} unless the case says otherwise.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./temp-dirs.mjs";
 
 /** pi guards the Claude Code hook also enforces. */
 export const SHARED_GUARDS = ["risky-ops-guard", "process-guard", "git-force-push-guard", "secrets-guard"];
@@ -181,11 +181,22 @@ export const CASES = [
 		"git add -A && git commit -m x",
 		"git add -u; git commit -m x",
 		"git add *.env && git commit -m x",
-		'git add "$F" && git commit -m x',
 		"git add -f ignored.env && git commit -m x",
-		"git ls-files -o | xargs git add && git commit -m x",
 		"cd conf && git add -A && git commit -m x",
+		'git add tracked.env "$F" && git commit -m x', // one path is certain
+		'git add "$F" && git commit -am x',
 	].map((command) => ({ command, cwd: "{dirty}", expect: "deny", guards: ["secrets-guard"] })),
+	// a path only the shell can work out: the whole tree is scanned, and a hit may not be part of the commit
+	...[
+		'git add "$F" && git commit -m x',
+		"git add {new,tracked}.env && git commit -m x",
+		"git add ~/x && git commit -m x",
+		'for f in *.env; do git add "$f"; done; git commit -m x',
+		"git ls-files -o | xargs git add && git commit -m x",
+		'git commit -m x "$F"',
+		"git commit -m x --pathspec-from-file=list",
+	].map((command) => ({ command, cwd: "{dirty}", expect: "ask", guards: ["secrets-guard"] })),
+	{ command: 'git add "$F" && git commit -m x', expect: "none", guards: [] },
 	...[
 		"git commit -m x",
 		"git commit -m -a",
@@ -204,7 +215,7 @@ export const CASES = [
 ];
 
 function repo(files) {
-	const dir = mkdtempSync(join(tmpdir(), "zk-cases-"));
+	const dir = tempDir("zk-cases-");
 	const git = (...args) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: dir, stdio: "pipe" });
 	const write = (list) => {
 		for (const [file, text] of Object.entries(list)) writeFileSync(join(dir, file), text);

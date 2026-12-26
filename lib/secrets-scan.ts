@@ -59,9 +59,10 @@ const SECRETS_PATTERNS: SecretsPattern[] = [
 	// sk- keys: OpenAI (sk-..., sk-proj-..., sk-svcacct-...), Anthropic
 	// (sk-ant-api03-...), and LiteLLM virtual keys (sk- plus 22 url-safe chars).
 	// The lookahead wants a digit or capital so kebab-case words like
-	// sk-some-long-identifier-name don't match.
+	// sk-some-long-identifier-name don't match. Both counts are bounded: without
+	// that, a long run of "sk-sk-sk-..." takes quadratic time.
 	{
-		pattern: /\bsk-(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{20,}/,
+		pattern: /\bsk-(?=[A-Za-z0-9_-]{0,200}[0-9A-Z])[A-Za-z0-9_-]{20}/,
 		label: "API key (sk-...)",
 	},
 	// Slack bot token
@@ -152,7 +153,7 @@ function runGit(args: string[], cwd: string, deadline: number, env: Record<strin
 			(err, stdout, stderr) => {
 				const code = err ? (typeof err.code === "number" ? err.code : -1) : 0;
 				const cause = err?.killed ? "git took too long" : stderr.trim().split("\n")[0] || err?.message || "";
-				done({ code, stdout, error: cause.slice(0, 200) });
+				done({ code, stdout, error: cause.replace(/(config value ').*?(?=' for '|$)/, "$1...").slice(0, 200) });
 			},
 		);
 	});
@@ -201,6 +202,7 @@ interface Scan {
 	dir: string;
 	paths?: string[];
 	untracked?: "unignored" | "ignored";
+	guess?: boolean;
 }
 
 async function scanOne({ dir, paths, untracked }: Scan, deadline: number): Promise<SecretsHit[]> {
@@ -220,25 +222,27 @@ async function scanOne({ dir, paths, untracked }: Scan, deadline: number): Promi
 }
 
 /**
- * Look in every place `scans` names. `failed` says why a place could not be
+ * Look in every place `scans` names. `guessed` holds the hits from places that
+ * may not be part of the commit; the caller must ask about them. `failed` says why a place could not be
  * read; the caller must then ask. A directory that is missing or not in a
  * repository is no failure: nothing can be committed there.
  */
-export async function scanCommits(scans: Scan[]): Promise<{ hits: SecretsHit[]; failed?: string }> {
+export async function scanCommits(scans: Scan[]): Promise<{ hits: SecretsHit[]; guessed: SecretsHit[]; failed?: string }> {
 	const deadline = Date.now() + BUDGET_MS;
 	let failed: string | undefined;
-	const found = await Promise.all(
+	const hits: SecretsHit[] = [];
+	const guessed: SecretsHit[] = [];
+	await Promise.all(
 		scans
 			.filter(({ dir }) => existsSync(dir))
 			.map(async (scan) => {
 				try {
-					return await scanOne(scan, deadline);
+					(scan.guess ? guessed : hits).push(...(await scanOne(scan, deadline)));
 				} catch (err) {
 					const repo = await runGit(["rev-parse", "--git-dir"], scan.dir, Math.max(deadline, Date.now() + 500));
 					if (!/not a git repository/i.test(repo.error)) failed = err instanceof Error ? err.message : String(err);
-					return [];
 				}
 			}),
 	);
-	return { hits: found.flat(), failed };
+	return { hits, guessed, failed };
 }

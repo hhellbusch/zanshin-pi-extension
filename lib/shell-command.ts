@@ -678,6 +678,8 @@ export interface CommitScan {
 	paths?: string[];
 	/** Also files git does not track yet; "ignored" includes ignored ones (`git add -f`). */
 	untracked?: "unignored" | "ignored";
+	/** The real paths are not known, so a hit may not be part of the commit: ask, do not deny. */
+	guess?: boolean;
 }
 
 /** The whole working tree, from any directory in it. */
@@ -688,23 +690,31 @@ const COMMIT_VALUED_LONG = new Set([
 	"--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer",
 ]);
 
-/** Pathspecs git will see for `words`. One that only the shell can expand becomes the whole tree. */
-const pathspecs = (words: Argv): string[] => (words.some((w) => EXPANSION.test(w) || /^~|\{/.test(w)) ? [WHOLE_TREE] : words);
+type Taken = Omit<CommitScan, "dir">;
+
+/** Scans for the paths `words`. A path only the shell can work out, or none at all, is a guess at the whole tree. */
+function takes(words: Argv, rest: Taken = {}): Taken[] {
+	const known = words.filter((w) => !EXPANSION.test(w) && !/^~|\{/.test(w));
+	const found: Taken[] = known.length > 0 ? [{ paths: known, ...rest }] : [];
+	if (known.length < words.length || words.length === 0) found.push({ paths: [WHOLE_TREE], ...rest, guess: true });
+	return found;
+}
 
 /** What `git add` stages from the working tree. */
-function addScan(args: Argv): Omit<CommitScan, "dir"> {
+function addScan(args: Argv): Taken[] {
 	const end = args.indexOf("--");
 	const opts = (end < 0 ? args : args.slice(0, end)).filter((a) => a.startsWith("-"));
 	const words = [...(end < 0 ? args : args.slice(0, end)).filter((a) => !a.startsWith("-")), ...(end < 0 ? [] : args.slice(end + 1))];
 	const has = (short: string, long: string) => opts.some((a) => a === long || (/^-[A-Za-z]+$/.test(a) && a.includes(short)));
-	// no path: -A, -u, or paths from a file or xargs
-	const paths = words.length > 0 && !opts.some((a) => a.startsWith("--pathspec-from-file")) ? pathspecs(words) : [WHOLE_TREE];
-	if (has("u", "--update")) return { paths };
-	return { paths, untracked: has("f", "--force") ? "ignored" : "unignored" };
+	const update = has("u", "--update");
+	const rest: Taken = update ? {} : { untracked: has("f", "--force") ? "ignored" : "unignored" };
+	if (opts.some((a) => a.startsWith("--pathspec-from-file"))) return takes([], rest);
+	if (words.length === 0 && (update || has("A", "--all"))) return [{ paths: [WHOLE_TREE], ...rest }];
+	return takes(words, rest); // no path at all: xargs supplies them
 }
 
-/** What `git commit` takes from the working tree by itself: -a, or named paths. Null for a plain commit. */
-function commitScan(args: Argv): Omit<CommitScan, "dir"> | null {
+/** What `git commit` takes from the working tree by itself: -a, or named paths. Empty for a plain commit. */
+function commitScan(args: Argv): Taken[] {
 	const words: string[] = [];
 	for (let k = 0; k < args.length; k++) {
 		const a = args[k];
@@ -712,11 +722,12 @@ function commitScan(args: Argv): Omit<CommitScan, "dir"> | null {
 			words.push(...args.slice(k + 1));
 			break;
 		}
-		if (/^--(?:all|patch|interactive|pathspec-from-file(?:=.*)?)$/.test(a)) return { paths: [WHOLE_TREE] };
+		if (a.startsWith("--pathspec-from-file")) return takes([]);
+		if (/^--(?:all|patch|interactive)$/.test(a)) return [{ paths: [WHOLE_TREE] }];
 		if (COMMIT_VALUED_LONG.has(a)) k++;
 		else if (/^-[A-Za-z]/.test(a)) {
 			for (let j = 1; j < a.length; j++) {
-				if (a[j] === "a" || a[j] === "p") return { paths: [WHOLE_TREE] };
+				if (a[j] === "a" || a[j] === "p") return [{ paths: [WHOLE_TREE] }];
 				if (COMMIT_VALUED.includes(a[j])) {
 					if (j === a.length - 1) k++;
 					break;
@@ -725,7 +736,7 @@ function commitScan(args: Argv): Omit<CommitScan, "dir"> | null {
 			}
 		} else if (!a.startsWith("-")) words.push(a);
 	}
-	return words.length > 0 ? { paths: pathspecs(words) } : null;
+	return words.length > 0 ? takes(words) : [];
 }
 
 /**
@@ -740,14 +751,8 @@ export function commitScans(line: string, cwd: string): CommitScan[] {
 	const scans = new Map<string, CommitScan>();
 	calls.slice(0, lastCommit + 1).forEach(({ dirs, sub, args }) => {
 		for (const dir of dirs) {
-			const found: CommitScan[] = [];
-			if (sub === "add" || sub === "stage") found.push({ dir, ...addScan(args) });
-			else if (sub === "commit") {
-				found.push({ dir });
-				const own = commitScan(args);
-				if (own) found.push({ dir, ...own });
-			}
-			for (const scan of found) scans.set(JSON.stringify(scan), scan);
+			const found: Taken[] = sub === "add" || sub === "stage" ? addScan(args) : sub === "commit" ? [{}, ...commitScan(args)] : [];
+			for (const taken of found) scans.set(JSON.stringify([dir, taken]), { dir, ...taken });
 		}
 	});
 	return [...scans.values()];

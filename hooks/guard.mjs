@@ -43,20 +43,28 @@ const cannotLoadTs = (err) => err?.code === "ERR_UNKNOWN_FILE_EXTENSION";
 /** secrets-guard: what the command would commit. */
 async function commitFindings(scans) {
 	const { scanCommits } = await import("../lib/secrets-scan.ts");
-	const { hits, failed } = await scanCommits(scans);
+	const { hits, guessed, failed } = await scanCommits(scans);
+	// File and kind only: the line itself would copy the credential into the transcript.
+	const listed = (found) => {
+		const list = [...new Set(found.map((h) => `  - ${h.label} in ${h.file}`))];
+		return list.slice(0, 20).join("\n") + (list.length > 20 ? `\n  - and ${list.length - 20} more` : "");
+	};
 	if (hits.length > 0) {
-		// File and kind only: the line itself would copy the credential into the transcript.
-		const list = [...new Set(hits.map((h) => `  - ${h.label} in ${h.file}`))];
-		const more = list.length > 20 ? `\n  - and ${list.length - 20} more` : "";
 		return [[
 			"deny",
-			`secrets-guard: this commit would contain potential credentials:\n${list.slice(0, 20).join("\n")}${more}\n` +
+			`secrets-guard: this commit would contain potential credentials:\n${listed(hits)}\n` +
 				"Remove them from the files, stage again, then commit. If a listed file is not meant for this commit, name the files to add. " +
+				"Run the fix as its own command, then commit. " +
 				'For a false positive such as a docs example, use a clearly fake value ("your-password-here"); a comment does not clear it.',
 		]];
 	}
-	if (failed) return [["ask", `secrets-guard: could not scan this commit (${failed}). Check it for credentials first.`]];
-	return [];
+	const asks = [];
+	if (guessed.length > 0) {
+		asks.push(["ask", "secrets-guard: the command does not say which files it adds, so all changed files were scanned. " +
+			`Potential credentials, which may not be part of this commit:\n${listed(guessed)}\nTo avoid this question, name the files to add.`]);
+	}
+	if (failed) asks.push(["ask", `secrets-guard: could not scan this commit (${failed}). Check it for credentials first.`]);
+	return asks;
 }
 
 /** Every objection to a shell command, as [decision, reason]. */

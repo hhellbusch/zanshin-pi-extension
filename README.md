@@ -124,7 +124,7 @@ The plugin runs four of the guards below before every `Bash` call (and every she
 | `risky-ops-guard` | asks | recursive `rm`, `find -delete`, `chmod -R` or world-writable, `shred`, `dd` to a device, `mkfs`, `truncate -s 0` |
 | `process-guard` | asks | `pkill`, `killall`, `fuser -k`, `kill` (not `kill $!`, `kill %1`, `kill -0`) |
 | `git-force-push-guard` | asks | `--force`, `-f`, `--force-with-lease`, `+refspec`, `--mirror` (not with `--dry-run`) |
-| `secrets-guard` | denies | `git commit` when what it would commit holds credentials; the message names the file and the fix |
+| `secrets-guard` | denies | `git commit` when what it would commit holds credentials; the message names the file and the fix. Asks when it cannot tell which files the command adds (`git add "$F"`) |
 
 Everyday commands that will ask: `rm -rf node_modules`, `rm -rf build && npm run build`, `find . -name '*.pyc' -delete`, `trap 'rm -rf "$tmp"' EXIT`, `kill 12345`, `git push --force-with-lease` after a rebase. A lone `rm -rf /tmp/some/path`, with or without `2>/dev/null`, does not.
 
@@ -157,7 +157,8 @@ It does not block on failure (`onFailure: "block"`), because a broken guard woul
 - **Commands it cannot see:** script files, `make` targets, `npm run` scripts, shell and git aliases, `python -c` and other interpreters, `curl ... | sh`, `ssh host '...'`, `docker exec`, `kubectl exec`, and wrappers it does not know, such as `watch` or `parallel`.
 - **Names built at run time:** `$CMD -rf x`, or `eval` of a variable.
 - **Other ways to lose work:** `rm file`, `mv` or `>` over a file, `git reset --hard`, `git clean -fd`, `git checkout .`, `git push --delete`.
-- **Credentials:** a file that the same command writes before it commits it, a new repository made by the same command, a commit made by a script or through `--git-dir`, formats that are not in the pattern list, and a secret in the commit message.
+- **Credentials:** a file that the same command writes before it commits it, a new repository made by the same command, a commit made by a script or through `--git-dir`, formats that are not in the pattern list, a secret in the commit message, a new file whose name is not valid UTF-8, and paths relative to a directory only the shell can work out (`cd "$(...)" && git add x && git commit`).
+- **Anything, when node itself aborts,** for example out of memory. Claude Code then goes on without the hook.
 
 **Differences from Pi:** no local-model judge, no notice for each scratch delete it lets through, and no `pi-uninstall-guard` or link checks. The secrets message leaves out the matching line, so the credential is not copied into the transcript.
 
@@ -277,7 +278,9 @@ Patterns checked (all on new `+` diff lines only):
 
 False positives (example values, placeholder strings) can be cleared with an obviously fake value (`your-password-here`). Comments do not clear a hit.
 
-The guard runs before the command does, so a file that the same command first writes and then commits is not scanned. Commit in a separate step when it matters. A path only the shell can expand (`git add "$F"`) makes it scan the whole working tree. Files that a filter encrypts on `git add` (git-crypt) look like plain text at that point; stage them in one step and commit in the next.
+The guard runs before the command does, so a file that the same command first writes and then commits is not scanned. Commit in a separate step when it matters. A path only the shell can expand (`git add "$F"`) makes it scan the whole working tree. A hit there asks instead of blocking, because the file may not be part of the commit. The same goes for brace expansion, a loop variable and `xargs git add`.
+
+With an encrypting filter such as git-crypt, `git commit -am` and `git add X && git commit` are blocked over text that would be committed encrypted. Run `git add` as its own command, then commit: the scan then sees the encrypted content.
 
 The scan does not run anything the repository configures: no filters, external diffs, textconv, fsmonitor or hooks, and no fetching of missing objects.
 
