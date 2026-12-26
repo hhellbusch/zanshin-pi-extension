@@ -138,19 +138,19 @@ async function check() {
 	try {
 		await import("../lib/secrets-scan.ts");
 		const found = await commandFindings("rm -rf ./build && git push --force", "/");
-		if (found.length !== 2) problem = "the self-test gave a wrong answer";
+		if (found.length === 2) return;
+		problem = "are broken: the self-test gave a wrong answer. Some commands go unchecked";
 	} catch (err) {
 		problem = cannotLoadTs(err)
-			? `node ${process.versions.node} cannot load TypeScript; install node 22.18 or newer`
-			: errorText(err);
+			? `are OFF for this session: node ${process.versions.node} cannot load TypeScript. Install node 22.18 or newer. Until then no zanshin check runs before rm -r, kills, force-pushes or commits`
+			: `are broken: ${errorText(err)}. Until this is fixed they ask about every command that mentions a guarded operation, and check nothing else`;
 	}
-	if (!problem) return;
 	emit({
-		systemMessage: `zanshin guards are OFF for this session: ${problem}. Until then no zanshin check runs before rm -r, kills, force-pushes or commits.`,
+		systemMessage: `zanshin guards ${problem}.`,
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
 			additionalContext:
-				"The zanshin command guards are not running in this session. Ask the user before a recursive delete, " +
+				"The zanshin command guards are not working in this session. Ask the user before a recursive delete, " +
 				"killing processes or a force-push, and check staged files for credentials before committing.",
 		},
 	});

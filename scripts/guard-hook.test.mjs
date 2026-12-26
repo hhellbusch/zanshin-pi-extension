@@ -163,7 +163,7 @@ test("broken: a crash asks about anything the guards cover, and only warns about
 		assert.equal(decisionOf(ls), "none");
 		assert.match(ls.json.systemMessage, /the guard failed .* was not checked/);
 		const check = await runHook(checkHook, {}, { dir });
-		assert.match(check.json.systemMessage, /guards are OFF/);
+		assert.match(check.json.systemMessage, /guards are broken: .*(?:boom|Cannot find module)/);
 	}
 	// every command the table flags is still asked about, so MENTIONS cannot fall behind the rules
 	await overCases(async (c) => {
@@ -184,7 +184,7 @@ test("broken: no node, or a node that cannot load TypeScript, is reported at ses
 		assert.match(start.json.systemMessage, /guards are OFF.*node/s);
 		assert.match(start.json.systemMessage, /22\.18/);
 		assert.equal(start.json.hookSpecificOutput.hookEventName, "SessionStart");
-		assert.match(start.json.hookSpecificOutput.additionalContext, /not running/);
+		assert.match(start.json.hookSpecificOutput.additionalContext, /not working/);
 		const r = await runHook(guardHook, bash("rm -rf build"), { env });
 		assert.equal(r.code, 0);
 		assert.equal(r.stdout, "");
