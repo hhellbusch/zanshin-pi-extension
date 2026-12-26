@@ -1,0 +1,16 @@
+# Used by the credential-scan check (scripts/ci-credential-scan.sh).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up keys in the secrets-guard tests, by value"
+condition = "AND"
+# In a merge commit's conflict, gitleaks reports the path with a leading b/.
+paths = [
+  '''^(?:b/)?scripts/secrets-scan\.test\.ts$''',
+  '''^(?:b/)?scripts/guards-pi\.test\.mjs$''',
+]
+regexes = [
+  '''^abcdef123456$''',
+  '''^sk-proj-AbC123def456[A-Za-z0-9]{18}$''',
+]
