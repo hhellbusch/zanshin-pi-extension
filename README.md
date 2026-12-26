@@ -169,13 +169,12 @@ The hook contract is Claude Code's [PreToolUse decision control](https://code.cl
 
 ## Guard extensions
 
-These are the Pi versions. Nine guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
+These are the Pi versions. Eight guard extensions run automatically — no command needed. They intercept a tool call or a session switch and either ask or hard-block. The table below shows the full picture; details follow.
 
 ### At-a-glance
 
 | Extension | Fires on | Mode | What it catches |
 |-----------|----------|------|----------------|
-| `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
 | `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `find -delete`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
 | `process-guard` | `bash` tool call | Confirm (`kill` of pi's own descendants allowed) | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`, or a plain `kill PID...` whose every PID descends from pi) |
@@ -186,21 +185,8 @@ These are the Pi versions. Nine guard extensions run automatically — no comman
 | `relative-link-guard` | `bash` tool call — `git commit` | Confirm | Broken relative links in new markdown lines |
 
 **Modes:**
-- **Notify** — shows a warning; write proceeds regardless
 - **Confirm** — shows a dialog; user or model chooses to proceed or cancel
 - **Hard block** — cancels the action immediately; no confirm option
-
----
-
-### `write-quality-guard`
-
-Fires immediately when a file is written — before it hits disk. Catches quality gaps at creation time rather than accumulating them for batch review at commit.
-
-**AI disclosure footer** — every new file under `docs/` (excluding `README.md`) should include the standard footer linking to `AI-DISCLOSURE.md`. If the written content doesn't contain a reference to `AI-DISCLOSURE.md`, the guard notifies with the standard footer text to add.
-
-**Shell strict mode** — every `.sh` or `.bash` file should include `set -euo pipefail`. If the written content doesn't contain a `set -e` variant, the guard notifies with the fix.
-
-Both checks are notifications only — the write proceeds. The model can fix the issue in the next turn.
 
 ---
 
@@ -327,7 +313,7 @@ Results are shown as `[file] → raw-link` with the resolved path for easy diagn
 
 ## The pre-commit pipeline
 
-When the model runs `git commit`, five guards fire in extension load order:
+When the model runs `git commit`, three guards check it:
 
 ```
 git commit
