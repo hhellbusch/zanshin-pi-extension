@@ -1,6 +1,6 @@
 {
   "name": "zanshin",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Portable working discipline for coding agents: verify before done, check the premise, push back on unsafe asks, careful deletes, real handoffs. Skills: spar, shoshin, kaeshi, yomi, craft, kihon, checkpoint, whats-next, unslop, domain-language, lab-journal.",
   "author": {
     "name": "Henry Hellbusch",
