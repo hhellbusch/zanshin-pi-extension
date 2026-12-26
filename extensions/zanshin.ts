@@ -27,8 +27,6 @@ import {
 const extensionDir = dirname(fileURLToPath(import.meta.url));
 const kitDir = join(extensionDir, "..", "kit");
 
-const CHECKPOINT_THRESHOLD = 5;
-
 const skillPath = (name: string): string =>
 	join(extensionDir, "..", "skills", name, "SKILL.md");
 
@@ -107,14 +105,12 @@ export default function (pi: ExtensionAPI) {
 
 	let stack: string[] = [];
 	let changesSinceCheckpoint = 0;
-	let checkpointNotified = false; // fires once per threshold crossing
 
 	// - Session start: restore state + auto-shoshin notify -
 
 	pi.on("session_start", async (event, ctx) => {
 		stack = [];
 		changesSinceCheckpoint = 0;
-		checkpointNotified = false;
 
 		for (const entry of ctx.sessionManager.getEntries()) {
 			if (entry.type !== "custom") continue;
@@ -123,9 +119,6 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (entry.customType === "zanshin-changes") {
 				changesSinceCheckpoint = (entry.data as { count: number }).count ?? 0;
-			}
-			if (entry.customType === "zanshin-checkpoint-notified") {
-				checkpointNotified = (entry.data as { notified: boolean }).notified ?? false;
 			}
 		}
 
@@ -161,22 +154,12 @@ export default function (pi: ExtensionAPI) {
 
 	// - Progressive bookkeeping: track file writes -
 
-	pi.on("tool_result", async (event, ctx) => {
+	pi.on("tool_result", async (event) => {
 		if (event.toolName !== "write" && event.toolName !== "edit") return;
 		if (event.isError) return;
 
 		changesSinceCheckpoint++;
 		pi.appendEntry("zanshin-changes", { count: changesSinceCheckpoint });
-
-		// Fire once per threshold crossing -- don't spam on every subsequent write.
-		if (changesSinceCheckpoint >= CHECKPOINT_THRESHOLD && !checkpointNotified) {
-			checkpointNotified = true;
-			pi.appendEntry("zanshin-checkpoint-notified", { notified: true });
-			ctx.ui.notify(
-				"Zanshin: uncommitted changes since last checkpoint -- run /checkpoint",
-				"warning",
-			);
-		}
 	});
 
 	// - Session shutdown: warn if work is in flight without a checkpoint -
@@ -297,7 +280,6 @@ export default function (pi: ExtensionAPI) {
 					: "none";
 
 			changesSinceCheckpoint = 0;
-			checkpointNotified = false;
 			pi.appendEntry("zanshin-changes", { count: 0 });
 
 			prompt(

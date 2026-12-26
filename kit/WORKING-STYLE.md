@@ -42,7 +42,6 @@ The zanshin-pi-extension provides the following auto-behaviors:
 | L0 injection | Injects a minimal practice block into every agent turn |
 | Slash commands | `/spar`, `/shoshin`, `/kaeshi`, `/yomi`, `/craft`, `/domain-language`, `/kihon`, `/unslop`, `/checkpoint`, `/push`, `/pop`, `/stack` |
 | Session notify | Detects existing project files (`BRIEF.md`, `whats-next.md`) at session start |
-| Bookkeeping counter | Auto-tracks `write`/`edit` calls; notifies after 5 changes |
 | Stack persistence | Survives context resets via pi session state |
 | Close-out warning | Warns on shutdown if uncommitted changes exist without a handoff |
 
@@ -62,7 +61,7 @@ The zanshin-pi-extension provides the following auto-behaviors:
 | **Domain language** | `/domain-language [term]` — evidence audit of an established term; does not rename |
 | **Kihon** | `/kihon <domain>` — basics / fixed forms (shell, secrets, k8s, …) |
 | **Unslop** | `/unslop [target]` — cut AI tells from a draft |
-| **Progressive bookkeeping** | Extension auto-tracks writes; notifies after 5; `/checkpoint` resets |
+| **Progressive bookkeeping** | `/checkpoint` before risky steps and after a finished unit of work |
 | **Stack tracking** | `/push` / `/pop` / `/stack` — state persists across sessions |
 | **Verification** | You prompt — "verify that before we proceed" on significant findings |
 | **Review discipline** | Always-on — fires on new docs or edits to approved content |
@@ -285,15 +284,9 @@ Skills-only consumers load this when a skill or the consumer’s `AGENTS.md` poi
 
 #### How it works in pi
 
-- The extension tracks every successful `write` and `edit` tool call.
-- After 5 file changes since the last checkpoint, it notifies. The reminder persists until you run `/checkpoint`.
-- `/checkpoint` writes the checkpoint and resets the counter.
+- `/checkpoint` writes the checkpoint.
 - Run a checkpoint before risky operations — deletions over ~50 lines, file moves/renames, multi-file refactors.
 - On shutdown with uncommitted changes and no handoff, the extension warns.
-
-#### The limitation of "5"
-
-Five is a flat counter. Some file changes are heavy (one big refactor) and some trivial (one config tweak). The counter doesn't distinguish. This is the simplest implementation of a hard problem — adaptive weighting (state-bearing files vs. trivial files, lines changed, etc.) would be better, but adds complexity to the extension. **Workaround:** run `/checkpoint` proactively after heavy edits, even if the counter hasn't hit 5.
 
 #### Checkpoint format
 
