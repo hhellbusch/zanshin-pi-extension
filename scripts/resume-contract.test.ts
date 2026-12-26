@@ -5,8 +5,6 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -19,6 +17,7 @@ import {
 	resolvePlanningProject,
 	resolveShoshinArg,
 } from "../lib/planning-project.ts";
+import { tempDir } from "./temp-dirs.mjs";
 
 function brief(root: string, project: string, mtimeSec: number) {
 	const dir = join(root, ".planning", project);
@@ -30,7 +29,7 @@ function brief(root: string, project: string, mtimeSec: number) {
 }
 
 test("explicit older project wins over a newer brief", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "alpha", 1_000);
 	brief(root, "beta", 2_000);
 	const chosen = resolvePlanningProject(root, "alpha");
@@ -41,7 +40,7 @@ test("explicit older project wins over a newer brief", () => {
 });
 
 test("no-arg resume with two briefs is ambiguous", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "alpha", 1_000);
 	brief(root, "beta", 9_000);
 	const chosen = resolvePlanningProject(root);
@@ -49,7 +48,7 @@ test("no-arg resume with two briefs is ambiguous", () => {
 });
 
 test("sole brief is chosen", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "alpha", 1_000);
 	const chosen = resolvePlanningProject(root);
 	assert.equal(chosen.status, "chosen");
@@ -79,7 +78,7 @@ test("checkpoint prompt records branch, hash, and ISO time", () => {
 });
 
 test("checkpoint and shoshin accept a directory that has no brief", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "beta", 9_000);
 	mkdirSync(join(root, ".planning", "alpha"));
 	const chosen = resolveCheckpointArg(root, "alpha");
@@ -89,7 +88,7 @@ test("checkpoint and shoshin accept a directory that has no brief", () => {
 });
 
 test("a whats-next path selects that project, not the newer brief", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "alpha", 1_000);
 	brief(root, "beta", 9_000);
 	const chosen = resolveCheckpointArg(root, ".planning/alpha/whats-next.md");
@@ -99,14 +98,14 @@ test("a whats-next path selects that project, not the newer brief", () => {
 });
 
 test("prose is framing, not a project name", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "alpha", 1_000);
 	assert.deepEqual(resolveCheckpointArg(root, "the auth plan"), { status: "framing" });
 	assert.deepEqual(resolveShoshinArg(root, "the auth plan"), { status: "framing" });
 });
 
 test("a file under .planning is not a project", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	mkdirSync(join(root, ".planning"));
 	writeFileSync(join(root, ".planning", "notes.txt"), "not a directory\n");
 	assert.equal(resolveCheckpointArg(root, "notes.txt").status, "missing");
@@ -115,7 +114,7 @@ test("a file under .planning is not a project", () => {
 });
 
 test("dotdot does not select a directory outside .planning", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	mkdirSync(join(root, ".planning"));
 	mkdirSync(join(root, "outside"));
 	const escaped = resolveCheckpointArg(root, "../outside");
@@ -125,22 +124,22 @@ test("dotdot does not select a directory outside .planning", () => {
 });
 
 test("a symlink that leaves .planning is not a project", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
-	const outside = mkdtempSync(join(tmpdir(), "zanshin-out-"));
+	const root = tempDir("zanshin-plan-");
+	const outside = tempDir("zanshin-out-");
 	mkdirSync(join(root, ".planning"));
 	symlinkSync(outside, join(root, ".planning", "linked"));
 	assert.equal(resolveCheckpointArg(root, "linked").status, "missing");
 });
 
 test("shoshin treats an unknown one-word topic as framing", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	brief(root, "alpha", 1_000);
 	assert.deepEqual(resolveShoshinArg(root, "auth"), { status: "framing" });
 	assert.equal(resolveCheckpointArg(root, "auth").status, "missing");
 });
 
 test("a handoff without BRIEF.md is visible at startup", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-plan-"));
+	const root = tempDir("zanshin-plan-");
 	mkdirSync(join(root, ".planning", "nobrief"), { recursive: true });
 	writeFileSync(join(root, ".planning", "nobrief", "whats-next.md"), "# handoff\n");
 	assert.equal(anyProjectWhatsNext(root), true);
@@ -150,7 +149,7 @@ test("a handoff without BRIEF.md is visible at startup", () => {
 });
 
 test("a detached checkout records HEAD as detached and keeps the hash", () => {
-	const root = mkdtempSync(join(tmpdir(), "zanshin-git-"));
+	const root = tempDir("zanshin-git-");
 	const git = (args: string[]) =>
 		execFileSync("git", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
 	git(["init", "-b", "main"]);

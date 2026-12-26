@@ -231,6 +231,33 @@ for (const f of readdirSync(join(root, "kit")).filter((f) => f.endsWith(".md") &
   if (!named.test(reachable)) fail(`kit/${f}: not referenced from skills/, README.md, kit/README.md, or zanshin.ts`);
 }
 
+// Every L0 rule names what enforces it, or admits that nothing does (kit/L0-ENFORCERS.md).
+const l0Rules = read("kit/L0.md")
+  .split("\n")
+  .slice(1) // the title line
+  .map((l) => l.replace(/^- /, "").trim())
+  .filter(Boolean);
+const l0Rows = read("kit/L0-ENFORCERS.md")
+  .split("\n")
+  .filter((l) => l.startsWith("|"))
+  .slice(2) // header and divider
+  .map((l) => l.split("|").slice(1, -1).map((c) => c.trim()));
+for (const rule of l0Rules) {
+  const rows = l0Rows.filter(([start]) => start && rule.startsWith(start));
+  if (rows.length !== 1) {
+    fail(`kit/L0-ENFORCERS.md: ${rows.length || "no"} rows for the L0 rule "${rule.slice(0, 60)}...". Name its guard or eval task, or say "prose only".`);
+  }
+}
+for (const [start, enforcers = ""] of l0Rows) {
+  if (!l0Rules.some((rule) => start && rule.startsWith(start))) fail(`kit/L0-ENFORCERS.md: no L0 rule starts with "${start}"`);
+  if (enforcers === "prose only") continue;
+  for (const item of enforcers.split(",").map((e) => e.trim())) {
+    const [, kind, name] = item.match(/^(guard|eval):([a-z0-9-]+)$/) ?? [];
+    if (!kind) fail(`kit/L0-ENFORCERS.md: "${item}" is not guard:NAME, eval:NAME or "prose only" ("${start}")`);
+    if (kind === "guard" && !existsSync(join(root, "extensions", `${name}.ts`))) fail(`kit/L0-ENFORCERS.md: no extensions/${name}.ts`);
+  }
+}
+
 const kitIndex = read("kit/README.md");
 if (/Plan:\s*Rails/.test(kitIndex)) {
   fail("kit/README.md still calls DESIGN-PHILOSOPHY a plan");
@@ -243,6 +270,7 @@ console.log(`  skills:          ${skills.join(", ")}`);
 console.log(`  no Pi command:   ${skillsWithoutPi.join(", ") || "(none)"}`);
 console.log(`  Pi commands:     ${registered.join(", ")}`);
 console.log(`  descriptions:    ${descTotal} / ${DESC_TOTAL_MAX} chars`);
+console.log(`  L0 rules:        ${l0Rules.length}, prose only: ${l0Rows.filter(([, e]) => e === "prose only").length}`);
 console.log(`  PI_ONLY:         ${[...PI_ONLY].join(", ")}`);
 
 if (errors.length) {

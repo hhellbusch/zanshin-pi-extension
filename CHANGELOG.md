@@ -9,13 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Guards in Claude Code: a `PreToolUse` hook (`hooks/guard.mjs`) asks before recursive deletes, process kills and force-pushes, and denies commits that would hold credentials. Same rules as Pi (`lib/`), and one case table tested through both. It never answers "allow". Needs node 22.18 or newer; without it, each session starts with a warning.
+- `secrets-guard` also scans what the command itself stages: `git add X && git commit`, `git commit -a`, `git commit X`. It looks in the current directory too when `cd "$(...)"` or `git -C "$D"` hides the real one. When it cannot tell which files are added (`git add "$F"`), it scans the whole tree and asks instead of blocking.
+- `risky-ops-guard` asks about `find -delete` and symbolic world-writable modes (`chmod a+w`); `git-force-push-guard` about `git push --mirror`. All guards follow `trap`, `function f { ...; }`, and `echo`, `printf` or a heredoc piped into a shell.
+- `kit/L0-ENFORCERS.md`: which guard or eval task enforces each `kit/L0.md` rule. The surface check fails when a rule has no entry.
 - `risky-ops-guard` tier 0: auto-allow only for a single plain `rm` of literal paths. The raw line, trimmed, must be one `rm` with known flags (`-r -R -f -v -d`, `--recursive`, `--force`, `--verbose`, `--dir`, `--one-file-system`, `--preserve-root`), an optional `--`, and absolute paths of only `A-Za-z0-9._@+/-` with no `..` component; each path must then lie strictly inside `/tmp`, `/var/tmp` or `$TMPDIR` (not `$XDG_RUNTIME_DIR`: live sockets; not a `$TMPDIR` inside the home directory; not top-level system entries like `.X11-unix`, `systemd-private-*`, `tmux-*`, `ssh-*`) after `realpath`. Anything else gets no tier-0 allow and the guard behaves as before. The shell parser may still decide whether to ask, never whether to allow, so a quoting or wrapper edge case it mishandles cannot become an allow. Never auto-allowed (none is a plain `rm`): `mkfs`, `dd of=/dev/*`, `shred`, `chmod`, `truncate -s 0`, anything under `sudo`.
 - `risky-ops-guard` tier 2: opt-in local-model judge (`ZANSHIN_GUARD_JUDGE=local`, llama-server on `127.0.0.1:8080`, 4 s model timeout plus up to 1.5 s for the `git status` it reads, so at most 5.5 s before a prompt). Can only turn a prompt into an allow, and only for the same plain `rm` line (paths may also be relative, same characters, no `..`, not starting with `-`) whose targets resolve strictly inside the working directory (never the directory itself), with no `.git` component in any target or in the working directory, and a working directory that is not `/`, home or an ancestor of home (a deterministic check, whatever the model says); `env -C`, `cd`, `sudo`, quoting and multi-command lines never reach it. `git status` lines and the command are marked as untrusted data in its prompt; failures prompt and are flagged `error` in the result. Decisions go to `~/.local/state/zanshin/guard-ledger.jsonl`. `scripts/guard-judge-cases.jsonl` and `npm run guards:judge-eval` measure it.
 - `process-guard` lets pi kill its own processes by PID without asking (owner decision, 2026-12-25): a line that is one plain `kill [signal] [--] PID...` runs unasked when every PID descends from the pi process, checked at the tool call by walking `/proc/<pid>/stat` parent links, each parent no younger than its child (a recycled parent PID ends the walk). Reads the raw line, like the scratch `rm` allow. `pkill`, `killall`, `fuser -k`, process groups, pi itself, missing or foreign PIDs (including jobs reparented after their shell exited), mixed lists, `$(pgrep ...)`, `xargs kill` and multi-command lines still prompt.
 - Guard dialogs report the pane to herdr as blocked while open and working after (`HERDR_ENV=1` and `HERDR_PANE_ID` only; silent otherwise). Default is pi's `herdr:blocked` event; `ZANSHIN_HERDR_REPORT=cli|off` selects `herdr pane report-agent` or nothing.
 
+### Fixed
+
+- An apostrophe or odd quote in a heredoc commit message (`git commit -m "$(cat <<'EOF' ...)" && rm -rf build`), in a comment inside `$(...)`, or in `$'...'` hid every command after it. Text in such a message no longer prompts.
+- Substitutions in an unquoted heredoc run, and are now read.
+- `secrets-guard`: a staged line starting with `++ ` was taken for a file name and not scanned.
+- No prompt for `git push --force --dry-run`, `rm -rf /tmp/x 2>/dev/null`, or known options of `sudo`, `timeout`, `xargs` and other wrappers in front of a harmless command.
+- A command of tens of thousands of words behind an unknown wrapper option used gigabytes of memory. It now asks.
+
 ### Security
 
+- `secrets-guard`'s git calls no longer start programs the repository configures or fetch missing objects, `diff.relative` and `-diff` attributes cannot hide content, and a git failure asks instead of passing.
 - `risky-ops-guard` allows no longer depend on the hand-written shell parser being complete. Three parser bypasses from review are closed by construction: `env -C <dir> rm ...` (the judge backstop resolved targets against the wrong directory), `$'\\'` mis-tokenized so it swallowed a following `; rm -rf /home/user`, and a working directory that is `.git` itself. The parser-based allow logic (escalation scan, path-mutator list, `judgeExcluded`) is deleted.
 
 ### Changed

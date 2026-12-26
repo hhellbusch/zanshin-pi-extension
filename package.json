@@ -39,7 +39,7 @@
     "link-pi": "node scripts/link-pi.mjs",
     "surface": "node scripts/check-kit-surface.mjs && node --test scripts/check-kit-surface.test.mjs",
     "planning": "node --experimental-strip-types --test scripts/resume-contract.test.ts",
-    "guards": "node --experimental-strip-types --test scripts/shell-command.test.ts scripts/guard-tiers.test.ts",
+    "guards": "node --experimental-strip-types --test scripts/shell-command.test.ts scripts/secrets-scan.test.ts scripts/guard-tiers.test.ts && node --test scripts/guard-hook.test.mjs",
     "guards:judge-eval": "node --experimental-strip-types scripts/guard-judge-eval.ts",
     "guards:pi": "node --test scripts/guards-pi.test.mjs",
     "validate": "node scripts/validate-extensions.mjs",

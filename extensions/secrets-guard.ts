@@ -16,99 +16,21 @@
  *
  * Detection: any `git commit` the bash command would run, in the directory
  * it would run in (`git -C`, a preceding `cd`; see lib/shell-command.ts).
+ * The patterns are in lib/secrets-scan.ts, shared with the Claude Code hook.
  *
- * Known limitation: tool_call fires before the command runs, so in
- * `git add -A && git commit` the files staged by that same command are not
- * in the index yet and are not scanned. Fixing that needs a different design
- * (e.g. a git pre-commit hook), not a better regex here.
+ * tool_call fires before the command runs, so what the command stages itself
+ * is looked up in the working tree: `git add X && git commit`, `git commit -a`
+ * and `git commit X` (commitScans). A file that does not exist yet, because the
+ * same command writes it first, is not seen; a git pre-commit hook would see it.
+ *
+ * When git cannot show the content (a timeout, a damaged or partial clone),
+ * the guard asks instead of letting the commit through unseen.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { gitCommitDirs } from "../lib/shell-command.js";
-
-// -- Secrets detection ---------------------------------------------------------
-
-interface SecretsPattern {
-	pattern: RegExp;
-	label: string;
-}
-
-/**
- * Patterns that indicate credential material in staged content.
- * Tuned to minimize false positives in infrastructure and config files.
- * All patterns require a non-trivial value (not placeholder strings like
- * "your-password-here" or empty quotes).
- */
-const SECRETS_PATTERNS: SecretsPattern[] = [
-	{
-		// password: "realvalue" or password=realvalue (8+ chars, not a placeholder)
-		pattern: /\bpassword\s*[:=]\s*["']?(?!your[-_]|changeme|placeholder|example)[^\s"'\n]{8,}/i,
-		label: "password",
-	},
-	{
-		pattern: /\bapi[_-]?key\s*[:=]\s*["']?(?!your[-_]|changeme|placeholder)[^\s"'\n]{10,}/i,
-		label: "API key",
-	},
-	{
-		pattern: /\bsecret[_-]?(?:key|access)\s*[:=]\s*["']?(?!your[-_]|changeme|placeholder)[^\s"'\n]{10,}/i,
-		label: "secret key",
-	},
-	{
-		pattern: /\baccess[_-]?token\s*[:=]\s*["']?(?!your[-_]|changeme|placeholder)[^\s"'\n]{10,}/i,
-		label: "access token",
-	},
-	// PEM private keys
-	{
-		pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
-		label: "private key (PEM block)",
-	},
-	// GitHub PAT format: ghp_ followed by 36 alphanumeric chars
-	{
-		pattern: /ghp_[a-zA-Z0-9]{36}/,
-		label: "GitHub personal access token (ghp_...)",
-	},
-	// sk- keys: OpenAI (sk-..., sk-proj-..., sk-svcacct-...), Anthropic
-	// (sk-ant-api03-...), and LiteLLM virtual keys (sk- plus 22 url-safe chars).
-	// The lookahead wants a digit or capital so kebab-case words like
-	// sk-some-long-identifier-name don't match.
-	{
-		pattern: /\bsk-(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{20,}/,
-		label: "API key (sk-...)",
-	},
-	// Slack bot token
-	{
-		pattern: /xoxb-[0-9]+-[0-9]+-[a-zA-Z0-9]+/,
-		label: "Slack bot token (xoxb-...)",
-	},
-	// AWS access key IDs are 20 uppercase alphanumeric chars starting with AKIA
-	{
-		pattern: /AKIA[0-9A-Z]{16}/,
-		label: "AWS access key ID (AKIA...)",
-	},
-];
-
-interface SecretsHit {
-	label: string;
-	line: string;
-}
-
-function scanForSecrets(diff: string): SecretsHit[] {
-	const hits: SecretsHit[] = [];
-
-	for (const line of diff.split("\n")) {
-		if (!line.startsWith("+") || line.startsWith("+++")) continue;
-
-		for (const { pattern, label } of SECRETS_PATTERNS) {
-			if (pattern.test(line)) {
-				const preview = line.length > 60 ? `${line.slice(0, 60)}...` : line;
-				hits.push({ label, line: preview });
-				break;
-			}
-		}
-	}
-
-	return hits;
-}
+import { askGuard, blockReason } from "../lib/guard-ui.js";
+import { scanCommits } from "../lib/secrets-scan.js";
+import { commitScans } from "../lib/shell-command.js";
 
 // -- Main export ---------------------------------------------------------------
 
@@ -118,12 +40,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		if (!isToolCallEventType("bash", event)) return;
 
-		const dirs = gitCommitDirs(event.input.command ?? "", ctx.cwd);
-		const hits: SecretsHit[] = [];
-		for (const cwd of dirs) {
-			const { stdout: diff } = await pi.exec("git", ["diff", "--cached", "--unified=0"], { cwd });
-			hits.push(...scanForSecrets(diff));
-		}
+		const scans = commitScans(event.input.command ?? "", ctx.cwd);
+		if (scans.length === 0) return;
+		const { hits, guessed, failed } = await scanCommits(scans);
 		if (hits.length > 0) {
 			const hitLines = hits
 				.map((h) => `  \u274c  [${h.label}]  ${h.line}`)
@@ -135,10 +54,31 @@ export default function (pi: ExtensionAPI) {
 					`secrets-guard: potential credentials detected in staged content.\n\n` +
 					`${hitLines}\n\n` +
 					`Remove the credential from the staged file before committing. ` +
+					`If a listed file is not meant for this commit, name the files to add. ` +
+					`Run the fix as its own command, then commit. ` +
 					`If this is a false positive (e.g. a docs example or placeholder), ` +
 					`use a clearly fake value (e.g. "your-password-here"). The scanner does ` +
 					`not read comments, so an explanatory comment will not clear the block.`,
 			};
+		}
+		if (guessed.length > 0) {
+			const list = [...new Set(guessed.map((h) => `[${h.label}] in ${h.file}`))].slice(0, 20).join("\n");
+			const result = await askGuard(pi, ctx, {
+				title: "secrets-guard: potential credentials, which may not be part of this commit",
+				body: `The command does not say which files it adds, so all changed files were scanned:\n${list}`,
+			});
+			if (!result.proceed) {
+				return { block: true, reason: blockReason("secrets-guard", `user declined (potential credentials that this commit may add: ${list})`, result.feedback) };
+			}
+		}
+		if (failed) {
+			const result = await askGuard(pi, ctx, {
+				title: "secrets-guard: could not scan this commit",
+				body: `git could not show what would be committed (${failed}). Check it for credentials before committing.`,
+			});
+			if (!result.proceed) {
+				return { block: true, reason: blockReason("secrets-guard", `user declined (scan failed: ${failed})`, result.feedback) };
+			}
 		}
 	});
 }
