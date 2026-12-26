@@ -5,12 +5,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { PI_ONLY_GUARDS, SHARED_GUARDS, prepareCases } from "./guard-cases.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const piDir = process.env.PI_MODULE ?? join(root, "node_modules", "@earendil-works", "pi-coding-agent");
@@ -80,6 +81,30 @@ function repo() {
 	git("config", "user.name", "zanshin-test");
 	return { dir, git };
 }
+
+test("the shared case table gives the same decisions as the Claude Code hook", async () => {
+	for (const { command, cwd, expect, guards } of prepareCases()) {
+		const objected = [];
+		let decision = "none";
+		for (const name of SHARED_GUARDS) {
+			const { ctx, calls } = fakeCtx(cwd);
+			const result = await handlers[name].tool_call(bash(command), ctx);
+			if (!result?.block) continue;
+			objected.push(name);
+			if (calls.select.length === 0) decision = "deny";
+			else if (decision === "none") decision = "ask";
+		}
+		assert.equal(decision, expect, command);
+		assert.deepEqual(objected, guards, command);
+	}
+});
+
+test("every pi bash guard is either shared with Claude Code or listed as pi-only", () => {
+	const bashGuards = readdirSync(join(root, "extensions"))
+		.filter((f) => readFileSync(join(root, "extensions", f), "utf8").includes('isToolCallEventType("bash"'))
+		.map((f) => f.replace(/\.ts$/, ""));
+	assert.deepEqual(bashGuards.sort(), [...SHARED_GUARDS, ...Object.keys(PI_ONLY_GUARDS)].sort());
+});
 
 test("force push asks with a protected-branch title; lookalikes pass silently", async () => {
 	const guard = handlers["git-force-push-guard"].tool_call;

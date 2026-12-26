@@ -1,5 +1,5 @@
 {
-  "description": "Inject the zanshin L0 defaults (kit/L0.md) at session start.",
+  "description": "Load the zanshin L0 defaults (kit/L0.md) at session start, and run the zanshin guards before Bash and WebFetch calls.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,6 +7,24 @@
           {
             "type": "command",
             "command": "cat \"${CLAUDE_PLUGIN_ROOT}/kit/L0.md\""
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\" --check",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "timeout": 10,
+            "onFailure": "continue"
           }
         ]
       }
