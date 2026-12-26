@@ -1,0 +1,76 @@
+name: Pull request checks
+
+# Runs on code from strangers' forks: read-only token, no secrets, and never
+# pull_request_target. Values from the event reach scripts through env, not
+# through expressions inside run.
+
+on:
+  # No path filters: a required check that is skipped never reports.
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request cancels the run it replaces. Runs on main have
+  # their own group each: the credential scan covers only that push.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.19.0 # the oldest that Pi supports
+          package-manager-cache: false
+      - name: Install dependencies
+        run: node scripts/ci-install.mjs
+      - name: Run npm test
+        run: npm test
+
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.19.0 # the oldest that Pi supports
+          package-manager-cache: false
+      - name: Install dependencies
+        run: node scripts/ci-install.mjs
+      - name: Check the Pi version, then tsc --noEmit
+        run: npm run check
+
+  credential-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+      - name: Scan every commit of the change
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: GITLEAKS="$RUNNER_TEMP/gitleaks/gitleaks" bash scripts/ci-credential-scan.sh

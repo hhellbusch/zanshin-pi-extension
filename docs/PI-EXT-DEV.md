@@ -118,6 +118,13 @@ cd submodules/<name> && npm test
 - `npm run test:pi` — pin check, `tsc --noEmit`, `scripts/validate-extensions.mjs`, and the guard wiring test (`scripts/guards-pi.test.mjs`). Required when `extensions/` or `lib/` change, and included in `npm test` so the push guard still checks the Pi adapter.
 - Only the latest Pi is supported. `devDependencies` pins it; `npm run link-pi` points `node_modules` at the managed install (offline) and `npm run check` fails if `node_modules` holds a different version. After `pi update`, bump the pin and rerun `npm test`.
 
+### Pull request checks
+
+`.github/workflows/pull-request-checks.yml` runs `test` (`npm test`), `typecheck` (`npm run check`) and `credential-scan` (gitleaks on every commit of the change) on each pull request and each push to `main`.
+
+- CI installs no package published less than 7 days ago (`scripts/ci-install.mjs`). While the pinned Pi is younger, CI tests the newest Pi that is old enough and shows a warning, so run `npm test` locally against the pin as well.
+- A made-up key in a test can fail `credential-scan`. Assemble it from parts, or allow that one value in that one file in `.gitleaks.toml`. `gitleaks:allow` comments are ignored.
+
 ### Cache is separate from submodule
 
 The submodule (`submodules/<name>/`) and the installed Pi cache (`~/.pi/agent/git/github.com/hhellbusch/<name>/`) are independent clones. Pulling into the cache can succeed but be a no-op if the cache was already ahead of a previous push.
