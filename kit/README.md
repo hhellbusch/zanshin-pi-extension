@@ -13,7 +13,6 @@ These markdown files ship with **zanshin-pi-extension** for Pi and for git check
 | [`ENGINEERING-PRINCIPLES.md`](ENGINEERING-PRINCIPLES.md) | Engineering judgment aids — DRY, KISS, SRP, YAGNI, CoC, orchestration vs program, … |
 | [`DESIGN-PHILOSOPHY.md`](DESIGN-PHILOSOPHY.md) | Stance map — CoC, omakase, Unix/CI2/Laravel borrowings (not doctrine) |
 | [`AGILE-ARTIFACT-DISCIPLINE.md`](AGILE-ARTIFACT-DISCIPLINE.md) | Artifact economics — JBGE, TAGRI, travel light, document late (Ambler / AM) |
-| [`HARNESS-DETECTION.md`](HARNESS-DETECTION.md) | How skills identify harness / model for checkpoints |
 | [`MARTIAL-VOCABULARY.md`](MARTIAL-VOCABULARY.md) | Dojo vocabulary map — active (shoshin, spar, kaeshi, …), light promotions, seeds |
 | [`kihon/`](kihon/) | Basics / fixed forms — pitfall/signal domains (`/kihon`; see `kihon/README.md`) |
 | [`evals/`](evals/) | Surface checks vs LLM evals; manual use-test cards |

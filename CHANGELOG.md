@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - The skill `whats-next`. See `checkpoint` above.
+- `kit/HARNESS-DETECTION.md`, a table of signs that tell which tool an agent runs in; five of its eight rows were unconfirmed guesses. The rule stays, in `kit/AI-DISCLOSURE.md`: take harness and model from the session, never guess or hardcode them.
 - Pi: the three pop-ups. The reminder to run `/checkpoint` after 5 file changes, the warning at quit about changes without a checkpoint, and the "existing project detected" notice at start. `/shoshin` still checks a handoff against the repo before you build on it.
 - Pi: `write-quality-guard`. It only showed a notice, about a missing AI footer in `docs/` or missing `set -euo pipefail`. Both rules stay, in `kit/AI-DISCLOSURE.md` and `kit/kihon/shell.md`. Every guard left asks or blocks.
 

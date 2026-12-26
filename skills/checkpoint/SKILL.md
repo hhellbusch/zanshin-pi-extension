@@ -28,7 +28,7 @@ This skill **saves**. Comparing an old entry with the repo before you build on i
 
 - `git status --short`, `git log --oneline -5`, `git branch --show-current`, `git rev-parse --short HEAD`
 - The latest entry in the existing `whats-next.md`, if there is one
-- Harness and model: see `kit/HARNESS-DETECTION.md`
+- Harness and model, as your session states them. Never guess: leave out what you cannot tell
 
 From that and the conversation: what is in flight, what was just completed, what comes next, and which decision would be argued again by someone who does not know it was settled.
 
