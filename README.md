@@ -1,6 +1,6 @@
 # Zanshin
 
-Portable working-discipline skills for Claude Code and Codex (Cursor and Copilot also work). One `skills/` tree is the behavior. `kit/` is shared reference material, linked from skills, not copied. [Pi](https://github.com/earendil-works/pi) is an optional adapter: slash commands, session hooks, and guards. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+Portable working-discipline skills for Claude Code and Codex (Cursor and Copilot also work). One `skills/` tree is the behavior. `kit/` is shared reference material, linked from skills, not copied. Guards that ask before risky shell commands run in Claude Code and in [Pi](https://github.com/earendil-works/pi). Pi is an optional adapter that adds slash commands, session hooks, and more guards. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -15,6 +15,8 @@ Portable working-discipline skills for Claude Code and Codex (Cursor and Copilot
 On Claude Code older than 2.1.275, add the marketplace first: `/plugin marketplace add hhellbusch/zanshin-pi-extension`, then `/plugin install zanshin@zanshin-kit`. Or try a local checkout for one session: `claude --plugin-dir /path/to/zanshin-pi-extension`.
 
 The plugin ships the skills and a `SessionStart` hook that loads [`kit/L0.md`](kit/L0.md), about 160 words of default practice (verify before saying done, check the premise, push back on unsafe asks, careful deletes, real handoffs). Nothing else needs to go in `CLAUDE.md`. If you pasted zanshin text into `CLAUDE.md` before, remove it, or you will load it twice.
+
+It also ships a `PreToolUse` hook that asks before recursive deletes, process kills and force-pushes, and blocks commits with credentials in them. It needs node 22.18 or newer on `PATH`; without it the skills still work and each session starts with a warning. See [Guards in Claude Code](#guards-in-claude-code).
 
 ### Codex
 
@@ -57,7 +59,7 @@ pi install git:https://github.com/hhellbusch/zanshin-pi-extension.git
 pi install git:https://github.com/hhellbusch/zanshin-pi-extension.git#<40-char-sha>
 ```
 
-Pin a commit when you can. The sections **Pi adapter — commands**, **Auto-behaviors**, and **Guard extensions** apply only after a Pi install.
+Pin a commit when you can. The sections **Pi adapter — commands**, **Auto-behaviors**, and **Guard extensions** apply only after a Pi install. Claude Code has its own [guard section](#guards-in-claude-code).
 
 ---
 
@@ -69,7 +71,8 @@ kit/                             ← shared references (working style, lab journ
 CHANGELOG.md                     ← version history (Keep a Changelog)
 .claude-plugin/plugin.json       ← Claude Code manifest (skills/ and hooks/ auto-discovered)
 .claude-plugin/marketplace.json  ← Claude Code marketplace catalog (this repo is the plugin root)
-hooks/hooks.json                 ← Claude Code SessionStart hook: loads kit/L0.md
+hooks/                           ← Claude Code hooks: load kit/L0.md, run the guards
+lib/                             ← guard rules, shared by the Claude Code hook and the Pi extensions
 .codex-plugin/plugin.json        ← Codex manifest; skills path ./skills/
 .cursor-plugin/plugin.json       ← Cursor manifest; same skills path
 .agents/plugins/marketplace.json ← Codex marketplace catalog (this repo is the plugin root)
@@ -112,9 +115,55 @@ Registered by `extensions/zanshin.ts`. Fire without any command.
 
 ---
 
+## Guards in Claude Code
+
+The plugin runs four of the guards below before every `Bash` call (and every shell command the Monitor tool starts), in subagents too. The rules are the same code that Pi runs, in `lib/`. One table of commands, `scripts/guard-cases.mjs`, is tested through both, so the two cannot drift apart.
+
+| Guard | Claude Code does | On |
+|---|---|---|
+| `risky-ops-guard` | asks | recursive `rm`, `chmod -R` or world-writable, `shred`, `dd` to a device, `mkfs`, `truncate -s 0` |
+| `process-guard` | asks | `pkill`, `killall`, `fuser -k`, `kill` (not `kill $!`, `kill %1`, `kill -0`) |
+| `git-force-push-guard` | asks | `--force`, `-f`, `--force-with-lease`, `+refspec` |
+| `secrets-guard` | denies | `git commit` with credentials in the staged content; the message names the file and the fix |
+| `youtube-guard` | denies, off by default | `WebFetch` on YouTube, which returns no transcript. To turn it on, set `ZANSHIN_GUARD_YOUTUBE` to the tool to use instead, for example under `env` in a project's `.claude/settings.json` |
+
+Everyday commands that will ask: `rm -rf node_modules`, `rm -rf build && npm run build`, `kill 12345`, `git push --force-with-lease` after a rebase. A lone `rm -rf /tmp/some/path` does not.
+
+**The hook never answers "allow".** It asks, denies, or stays silent, and silence leaves your own [permission rules](https://code.claude.com/docs/en/permissions) in charge. It cannot approve anything you have not approved. An allow rule such as `Bash` does not switch it off either.
+
+**When nobody can answer:**
+
+| Where | What an "ask" does |
+|---|---|
+| Interactive session, auto mode included | shows the permission prompt |
+| Subagent, foreground or background | the prompt appears in your main session and names the subagent |
+| `claude -p`, `dontAsk` mode | the call is refused and Claude reads the reason, which tells it to report the step and not work around it. This is also true with `--dangerously-skip-permissions`. A run with a `--permission-prompt-tool` or an SDK callback asks that instead |
+
+So an unattended job that must delete a build directory needs a plain `rm -rf /tmp/...` path, or a run without this plugin. `claude --bare` runs no hooks at all.
+
+**When the hook itself fails,** work goes on and you are told:
+
+| Failure | Result |
+|---|---|
+| node missing, or older than 22.18 | A warning to you and to Claude at session start. After that the commands are not checked |
+| The guard crashes | It asks about any command that mentions a guarded operation. For the rest, a message says the command was not checked |
+| Unreadable hook input | No decision, and a message |
+| `git` takes longer than 6 s on a commit | It asks |
+| The hook takes longer than 10 s | Claude Code goes on without it and says that the hook did not answer in time |
+
+It does not block on failure (`onFailure: "block"`), because a broken guard would then stop every command. It is a seat belt against mistakes, not a sandbox: a script file that deletes things is not read. Use [sandboxing](https://code.claude.com/docs/en/sandboxing) for enforcement.
+
+**Differences from Pi:** no local-model judge, no notice for each scratch delete it lets through, and no `pi-uninstall-guard` or link checks. The secrets message leaves out the matching line, so the credential is not copied into the transcript.
+
+**Cost:** about 0.1 s for each Bash call, half of it node starting. There is no build step: node loads the TypeScript in `lib/` directly ([type stripping](https://nodejs.org/api/typescript.html), on by default since 22.18).
+
+The hook contract is Claude Code's [PreToolUse decision control](https://code.claude.com/docs/en/hooks#pretooluse-decision-control).
+
+---
+
 ## Guard extensions
 
-Nine guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
+These are the Pi versions. Nine guard extensions run automatically — no command needed. They intercept tool calls at the right moment and either notify, confirm, or hard-block. The table below shows the full picture; details follow.
 
 ### At-a-glance
 
@@ -345,11 +394,11 @@ Older TÂCHES-imported packs (`research-*`, twelve `consider-*` stubs, `ask-me-q
 /skills add <path-to-zanshin-pi-extension>/skills/
 ```
 
-Paste [`kit/L0.md`](kit/L0.md) into `~/.copilot/copilot-instructions.md` or the project's `AGENTS.md`. The guards are Pi-only.
+Paste [`kit/L0.md`](kit/L0.md) into `~/.copilot/copilot-instructions.md` or the project's `AGENTS.md`. The guards run only in Pi and Claude Code.
 
 ### Cursor / Claude Code
 
-Both installs are at the top of this file. Pi guards do not apply to either.
+Both installs are at the top of this file. Claude Code has [its own guards](#guards-in-claude-code); Cursor has none.
 
 ---
 
