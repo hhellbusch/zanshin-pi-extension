@@ -1,0 +1,2 @@
+# Made up for a test of the credential scan. Not a real credential.
+client_secret = "4523ef527583c19e8fd2165203c4c85e59fc"
