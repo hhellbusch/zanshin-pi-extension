@@ -59,17 +59,11 @@
  *   - Plain `rm <file>` -- single-file removal, low blast radius.
  *   - `> file` shell redirects -- too noisy to intercept at this layer.
  */
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { askGuard, blockReason } from "../lib/guard-ui.js";
+import { askGuard, blockReason, notice } from "../lib/guard-ui.js";
 import { judgeCommand, judgeEnabled } from "../lib/guard-judge.js";
 import { detectRiskyOp, judgeAllowBackstop, scratchDeleteAllowed } from "../lib/shell-command.js";
-
-/** One visible line: the UI when there is one (stderr would corrupt the TUI), stderr otherwise. */
-function notice(ctx: ExtensionContext, message: string): void {
-	if (ctx.hasUI) ctx.ui.notify(message, "info");
-	else console.error(message);
-}
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
