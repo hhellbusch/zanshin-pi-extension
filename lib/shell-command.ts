@@ -23,7 +23,7 @@
  * No relative imports here, so tests can load this file with plain
  * `node --experimental-strip-types`.
  */
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
@@ -557,6 +557,15 @@ function hasFlag(args: Argv, short: string, long?: string): boolean {
 	return args.some((a) => a === long || (/^-[A-Za-z0-9]+$/.test(a) && a.includes(short)));
 }
 
+/**
+ * The raw words of `line`, trimmed and split on spaces and tabs only: no
+ * quoting, escapes or operators are interpreted. The deterministic allows
+ * (plainRmPaths, plainKillPids) read this instead of the parser, so a line
+ * with a newline, `;`, `|`, quote, `$` or backtick leaves a word their strict
+ * patterns reject, and a parser edge case cannot become an allow.
+ */
+const rawWords = (line: string): string[] => line.replace(/^[ \t\n]+|[ \t\n]+$/g, "").split(/[ \t]+/);
+
 // -- git -----------------------------------------------------------------------
 
 /** git global options that take a separate value. */
@@ -793,6 +802,80 @@ export function detectKill(line: string): string | null {
 	return firstLabel(line, killLabel);
 }
 
+/** A signal as `-s`/`-n` take it or `-<signal>` carries it: a number or a name (9, KILL, SIGTERM). */
+const SIGNAL = /^(?:[0-9]+|[A-Za-z][A-Za-z0-9]*)$/;
+/** A single process: positive decimal, no leading zero. Rejects 0, -1 and -PGID (process groups). */
+const PID = /^[1-9][0-9]*$/;
+
+/**
+ * The PIDs of `line` when its raw text (rawWords) is one plain `kill`: an
+ * optional signal (`-9`, `-KILL`, `-SIGTERM`, `-s KILL`, `-n 9`), an optional
+ * `--`, then only positive decimal PIDs. Else null. Process groups (`0`, `-1`,
+ * `-PGID`), `$!`, `$(pgrep ...)`, `xargs`, wrappers, paths such as `/bin/kill`
+ * and any second command leave a word this rejects.
+ */
+function plainKillPids(line: string): number[] | null {
+	const words = rawWords(line);
+	if (words[0] !== "kill") return null;
+	let i = 1;
+	if (words[i] === "-s" || words[i] === "-n") {
+		if (!SIGNAL.test(words[i + 1] ?? "")) return null;
+		i += 2;
+	} else if (words[i]?.startsWith("-") && SIGNAL.test(words[i].slice(1))) i++;
+	if (words[i] === "--") i++;
+	const pids = words.slice(i);
+	if (pids.length === 0 || !pids.every((p) => PID.test(p))) return null;
+	return pids.map(Number);
+}
+
+/** Parent PID and start time (clock ticks after boot) of `pid`, or null when it is gone or unreadable. */
+function procStat(pid: number, proc: string): { ppid: number; start: number } | null {
+	try {
+		const stat = readFileSync(`${proc}/${pid}/stat`, "utf8");
+		// Field 2, the command name, is in parentheses and may hold spaces or `)`: count from the last `)`.
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		const ppid = Number(fields[1]); // field 4
+		const start = Number(fields[19]); // field 22
+		return Number.isInteger(ppid) && Number.isInteger(start) ? { ppid, start } : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * True when `pid` is a strict descendant of `ancestor` now: its parent chain
+ * in /proc reaches `ancestor`. `ancestor` is not its own descendant. A process
+ * reparented to init or a subreaper after its shell exited, a PID that does
+ * not exist, and anything unreadable (no /proc: not Linux) are not.
+ *
+ * PID reuse inside the walk: every parent must have started no later than its
+ * child. A parent that exited and whose PID was recycled while the walk ran
+ * started after the child it now seems to parent, so the walk stops there
+ * instead of splicing an unrelated process into the chain.
+ */
+export function isDescendant(pid: number, ancestor: number, proc = "/proc"): boolean {
+	if (pid === ancestor) return false;
+	let child = procStat(pid, proc);
+	for (let hops = 0; child && child.ppid > 0 && hops < 1024; hops++) {
+		const parent = procStat(child.ppid, proc);
+		if (!parent || parent.start > child.start) return false;
+		if (child.ppid === ancestor) return true;
+		child = parent;
+	}
+	return false;
+}
+
+/**
+ * process-guard allow: may `line` run without a prompt? Yes only when it is
+ * one plain `kill` (plainKillPids) and every PID descends from `root` (this pi
+ * process by default), read from /proc at the moment of the call. `root`
+ * itself does not count, so the agent cannot end its own session unasked.
+ */
+export function ownPidKillAllowed(line: string, root: number = process.pid): boolean {
+	const pids = plainKillPids(line);
+	return pids !== null && pids.every((pid) => isDescendant(pid, root));
+}
+
 // -- risky-ops-guard -----------------------------------------------------------
 
 /** Device paths that are safe dd targets. */
@@ -894,7 +977,7 @@ const ANY_PATH = /^(?:\/|[A-Za-z0-9._@+])[A-Za-z0-9._@+/-]*$/;
  * quoting or wrapper edge case the parser gets wrong cannot become an allow.
  */
 function plainRmPaths(line: string, pathRe: RegExp): string[] | null {
-	const words = line.replace(/^[ \t\n]+|[ \t\n]+$/g, "").split(/[ \t]+/);
+	const words = rawWords(line);
 	if (words[0] !== "rm") return null;
 	let i = 1;
 	while (i < words.length && RM_FLAG.test(words[i])) i++;

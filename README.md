@@ -179,7 +179,7 @@ These are the Pi versions. Nine guard extensions run automatically — no comman
 | `write-quality-guard` | `write` tool call | Notify | Missing AI footer in `docs/*.md`; missing `set -euo pipefail` in `.sh` files |
 | `dirty-repo-guard` | Session switch / fork / clone | Confirm | Uncommitted changes before context reset |
 | `risky-ops-guard` | `bash` tool call | Confirm (scratch `rm -rf` allowed) | `rm -rf`, `find -delete`, `chmod -R`, `shred`, `dd of=/dev/`, `mkfs`, `truncate -s 0` |
-| `process-guard` | `bash` tool call | Confirm | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`) |
+| `process-guard` | `bash` tool call | Confirm (`kill` of pi's own descendants allowed) | `pkill`, `killall`, `fuser -k`, `kill` with any signal (not `kill $!`, `kill %1`, `kill -0`, or a plain `kill PID...` whose every PID descends from pi) |
 | `git-force-push-guard` | `bash` tool call | Confirm | `git push --force` / `-f` / `--force-with-lease` / `+refspec` / `--mirror`; main, master, develop, release labelled protected |
 | `pi-uninstall-guard` | `bash` tool call | **Hard block** | `pi remove` / `pi uninstall` anywhere in the command |
 | `secrets-guard` | `bash` tool call — `git commit` | **Hard block** | Passwords, API keys, private keys, PATs, AWS key IDs, `sk-` API keys (OpenAI, Anthropic, LiteLLM), Slack tokens in what the commit would hold |
@@ -247,6 +247,10 @@ Auto-allow only for a single plain `rm` of literal paths. Both allows read the r
 ### `process-guard`
 
 Fires on `bash` commands that terminate processes. Prompts for confirmation before proceeding. Covered: `pkill`, `killall`, `fuser -k`, and `kill` with any signal, including `lsof ... | xargs kill` pipelines. Not prompted: `kill $!` and job specs such as `kill %1` (processes the agent's shell started), `kill -0` (liveness probe), and commit messages or grep patterns that only mention these commands.
+
+**Own PIDs run unasked.** A line that is one plain `kill [signal] [--] PID...` runs without a prompt when every PID is a descendant of the pi process, checked at the moment of the tool call by walking each PID's parent chain in `/proc/<pid>/stat` up to pi. Like the scratch `rm` allow, this reads the raw line (trimmed of surrounding spaces, tabs and newlines), not the shell parser: only `kill`, an optional signal (`-9`, `-KILL`, `-SIGTERM`, `-s TERM`, `-n 9`), an optional `--`, and positive decimal PIDs. A one-line notice shows each such allow. Still prompted: `pkill`, `killall`, `fuser -k`; process groups (`kill 0`, `kill -- -1`, `kill -- -PGID`); pi itself; a PID that does not exist or is not a descendant; a list with any such PID; `kill $(pgrep ...)`, `xargs kill`, `kill $PID`, quotes, `sudo`, `/bin/kill`, and any line with a second command (`kill 123 && echo done`). Pi runs each bash call in a fresh shell, so a job started with `&` in an earlier call is reparented to init or a subreaper when that shell exits and is no longer a descendant: killing it prompts. Without `/proc` (not Linux) every kill prompts.
+
+PID reuse: a PID that exited and went to another process before the call is judged as that process. During the walk each parent must have started no later than its child, so a recycled parent PID cannot link a foreign process to pi. The gap left between the check and the kill is the time pi takes to start the shell (longer only if a later extension's `tool_call` handler holds the call open); Linux would have to hand out every PID up to `pid_max` (4194304 by default on 64-bit) and wrap around in that gap for a foreign process to take the target's PID.
 
 ---
 
